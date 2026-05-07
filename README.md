@@ -1,0 +1,68 @@
+# Ariad
+
+Fast prototype sandbox for BSC / Ariad product work.
+
+## Stack
+- Next.js
+- React
+- Tailwind CSS v4
+- shadcn/ui-style components
+- TypeScript
+
+## Why this repo exists
+This repo is for moving quickly from Figma into working product prototypes without dragging the full product stack into every experiment.
+
+Use it for:
+- Ariad Zero mockups turned into clickable prototypes
+- testing shadcn/ui patterns
+- prototyping tables, forms, workflows, and app shells
+- sharing preview links later
+
+## Included UI primitives
+Already installed:
+- Button
+- Card
+- Input
+- Textarea
+- Table
+- Badge
+- Tabs
+- Dialog
+- Sheet
+
+Add more with:
+
+```bash
+npx shadcn@latest add <component-name>
+```
+
+## Local development
+```bash
+npm install
+npm run dev
+```
+
+Then open:
+```bash
+http://localhost:3000
+```
+
+## Suggested workflow
+1. Start with the shell layout.
+2. Build one real product flow at a time.
+3. Reuse components instead of freehand rebuilding screens.
+4. Keep prototypes clean enough to evolve, not throw away.
+
+## Likely next additions
+- Sidebar
+- Data Table
+- Select
+- Checkbox
+- Radio Group
+- Dropdown Menu
+- Form
+- Separator
+- Progress
+
+## Deployment
+Not wired yet, but this stack can be pushed toward Cloudflare Pages when you want shareable links.
