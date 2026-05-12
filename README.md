@@ -53,6 +53,14 @@ http://localhost:3000
 3. Reuse components instead of freehand rebuilding screens.
 4. Keep prototypes clean enough to evolve, not throw away.
 
+## Project docs
+See `docs/` for the current shared understanding of:
+- what Ariad Zero is
+- product flow and rules
+- technical direction
+- design-system / mockup guidance
+- decisions, open questions, and meeting summaries
+
 ## Likely next additions
 - Sidebar
 - Data Table
