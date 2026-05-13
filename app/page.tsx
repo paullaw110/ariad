@@ -1,140 +1,249 @@
-import { Badge } from "@/components/ui/badge";
-import { buttonVariants } from "@/components/ui/button";
+import Link from "next/link";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  BadgeCheck,
+  ChevronDown,
+  CircleAlert,
+  CircleDashed,
+  ClipboardList,
+} from "lucide-react";
 
-const prototypeQueue = [
+import { AppShell } from "@/components/app-shell";
+import { PriorityBadge, StatusBadge } from "@/components/status-badge";
+import { Avatar, AvatarFallback, AvatarGroup } from "@/components/ui/avatar";
+import { Progress } from "@/components/ui/progress";
+import { COLLABORATION } from "@/lib/collaboration";
+import { getLifecycle, getProgress, OUTCOMES } from "@/lib/outcomes";
+import {
+  activePhase,
+  getPhase,
+  type OutcomeLifecycle,
+} from "@/lib/phases";
+import { cn } from "@/lib/utils";
+
+const METRICS: Array<{
+  lifecycle: OutcomeLifecycle | "active_active";
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+  match: (l: OutcomeLifecycle) => boolean;
+}> = [
   {
-    name: "Collaboration + Roles",
-    status: "In progress",
-    focus: "permissions, approval flow, stakeholder model",
+    lifecycle: "active",
+    label: "Active",
+    Icon: CircleDashed,
+    match: (l) => l === "active",
   },
   {
-    name: "Outcome Overview",
-    status: "Queued",
-    focus: "goal framing, owner, risks, metrics",
+    lifecycle: "planning",
+    label: "Planning",
+    Icon: ClipboardList,
+    match: (l) => l === "planning",
   },
   {
-    name: "Discovery Shell",
-    status: "Queued",
-    focus: "IA for interview, integrations, and dimensions",
+    lifecycle: "completed",
+    label: "Completed",
+    Icon: BadgeCheck,
+    match: (l) => l === "completed",
   },
 ];
 
-export default function Home() {
+export default function HomePage() {
+  const counts = METRICS.map((m) => ({
+    ...m,
+    count: OUTCOMES.filter((o) => m.match(getLifecycle(o))).length,
+  }));
+
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto flex min-h-screen w-full max-w-7xl flex-col gap-10 px-6 py-10 md:px-10">
-        <section className="flex flex-col gap-6 rounded-3xl border bg-card p-8 shadow-sm">
-          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <div className="space-y-4">
-              <Badge variant="secondary" className="w-fit">
-                Ariad prototype sandbox
-              </Badge>
-              <div className="space-y-2">
-                <h1 className="text-4xl font-semibold tracking-tight">
-                  Fast prototype environment for BSC product work.
-                </h1>
-                <p className="max-w-3xl text-base text-muted-foreground md:text-lg">
-                  Built for translating Figma into clickable product surfaces quickly
-                  with Next.js, Tailwind, and shadcn/ui-style components.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <a
-                href="https://ui.shadcn.com/docs/components/table"
-                target="_blank"
-                rel="noreferrer"
-                className={buttonVariants({ variant: "default" })}
-              >
-                shadcn docs
-              </a>
-              <a
-                href="https://www.figma.com/"
-                target="_blank"
-                rel="noreferrer"
-                className={buttonVariants({ variant: "outline" })}
-              >
-                open Figma
-              </a>
-            </div>
+    <AppShell activeSidebar="outcomes">
+      <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-8">
+        <header className="flex items-start justify-between gap-6">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Outcomes{" "}
+              <span className="text-muted-foreground">({OUTCOMES.length})</span>
+            </h1>
+            <p className="mt-1 text-base text-muted-foreground">
+              All transformation outcomes across the organization
+            </p>
           </div>
-        </section>
+          <div className="flex shrink-0 overflow-hidden rounded-lg border border-card-border bg-card">
+            {counts.map((m, i) => (
+              <div
+                key={m.label}
+                className={cn(
+                  "flex min-w-[7.5rem] items-center gap-2 px-4 py-3",
+                  i !== counts.length - 1 && "border-r border-card-border"
+                )}
+              >
+                <m.Icon className="size-4 text-muted-foreground" />
+                <span className="text-base font-medium">{m.count}</span>
+                <span className="text-xs uppercase tracking-wide text-muted-foreground">
+                  {m.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </header>
 
-        <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-          <Card className="rounded-3xl">
-            <CardHeader>
-              <CardTitle>Prototype queue</CardTitle>
-              <CardDescription>
-                Keep the first pass focused on high-leverage product flows.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Item</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Focus</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {prototypeQueue.map((item) => (
-                    <TableRow key={item.name}>
-                      <TableCell className="font-medium">{item.name}</TableCell>
-                      <TableCell>{item.status}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {item.focus}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+        <FilterRow />
 
-          <Card className="rounded-3xl">
-            <CardHeader>
-              <CardTitle>Starter stack</CardTitle>
-              <CardDescription>
-                Optimized for speed, component reuse, and easy deployment later.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm text-muted-foreground">
-              <div className="rounded-2xl border bg-muted/30 p-4">
-                <p className="font-medium text-foreground">Next.js App Router</p>
-                <p>Fast local iteration and easy Cloudflare Pages path later.</p>
-              </div>
-              <div className="rounded-2xl border bg-muted/30 p-4">
-                <p className="font-medium text-foreground">Tailwind CSS v4</p>
-                <p>Quick styling with a token-friendly setup.</p>
-              </div>
-              <div className="rounded-2xl border bg-muted/30 p-4">
-                <p className="font-medium text-foreground">shadcn/ui components</p>
-                <p>
-                  Button, Card, Input, Textarea, Table, Badge, Tabs, Dialog, and
-                  Sheet are already installed.
-                </p>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
+        <div className="overflow-hidden rounded-xl border border-card-border bg-card">
+          <table className="w-full">
+            <thead>
+              <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
+                <th className="px-4 py-3 text-left font-medium">Outcome</th>
+                <th className="px-4 py-3 text-left font-medium">Status</th>
+                <th className="px-4 py-3 text-left font-medium">Priority</th>
+                <th className="px-4 py-3 text-left font-medium">Owner</th>
+                <th className="px-4 py-3 text-left font-medium">Team</th>
+                <th className="px-4 py-3 text-left font-medium">Progress</th>
+                <th className="px-4 py-3 text-left font-medium">Updated</th>
+              </tr>
+            </thead>
+            <tbody>
+              {OUTCOMES.map((o) => {
+                const lifecycle = getLifecycle(o);
+                const progress = getProgress(o);
+                const phase = getPhase(activePhase(o.phasesApproved));
+                const team =
+                  COLLABORATION[o.id]?.stakeholders.filter(
+                    (s) => s.role !== "owner"
+                  ) ?? [];
+
+                return (
+                  <tr
+                    key={o.id}
+                    className="border-b border-border last:border-0 transition-colors hover:bg-accent/30"
+                  >
+                    <td className="max-w-md px-4 py-4 align-top">
+                      <Link
+                        href={`/outcomes/${o.id}`}
+                        className="text-sm font-medium text-foreground hover:underline"
+                      >
+                        {o.name}
+                      </Link>
+                      <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                        {o.summary}
+                      </p>
+                    </td>
+                    <td className="px-4 py-4 align-top">
+                      <StatusBadge lifecycle={lifecycle} />
+                    </td>
+                    <td className="px-4 py-4 align-top">
+                      <PriorityBadge priority={o.priority} />
+                    </td>
+                    <td className="px-4 py-4 align-top">
+                      <div className="flex items-center gap-3">
+                        <Avatar size="sm">
+                          <AvatarFallback>
+                            {o.ownerName
+                              .split(" ")
+                              .map((p) => p[0])
+                              .join("")
+                              .slice(0, 2)}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="flex flex-col">
+                          <span className="text-sm font-medium leading-tight">
+                            {o.ownerName}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {o.department}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-4 align-top">
+                      {team.length === 0 ? (
+                        <span className="text-xs italic text-muted-foreground/70">
+                          No team
+                        </span>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <AvatarGroup spacing="tight">
+                            {team.slice(0, 3).map((s) => (
+                              <Avatar
+                                key={s.id}
+                                size="sm"
+                                className="size-6"
+                              >
+                                <AvatarFallback
+                                  style={{
+                                    backgroundColor: `hsl(${s.avatarHue}, 35%, 30%)`,
+                                  }}
+                                  className="text-foreground text-[10px]"
+                                >
+                                  {s.name
+                                    .split(" ")
+                                    .map((p) => p[0])
+                                    .join("")
+                                    .slice(0, 2)}
+                                </AvatarFallback>
+                              </Avatar>
+                            ))}
+                          </AvatarGroup>
+                          {team.length > 3 ? (
+                            <span className="text-xs text-muted-foreground">
+                              +{team.length - 3}
+                            </span>
+                          ) : null}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-4 align-top">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-2">
+                          <Progress
+                            value={progress}
+                            tone={lifecycle === "completed" ? "success" : "primary"}
+                            className="w-32"
+                          />
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            {progress}%
+                          </span>
+                        </div>
+                        {phase && lifecycle !== "completed" ? (
+                          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                            <CircleAlert className="mr-0.5 inline size-2.5" />
+                            {phase.label}
+                          </span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="px-4 py-4 align-top text-xs text-muted-foreground">
+                      {o.updatedRelative}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="flex items-center justify-between border-t border-border bg-background/50 px-4 py-2 text-xs text-muted-foreground">
+            <span>
+              {OUTCOMES.length} of {OUTCOMES.length} outcomes
+            </span>
+          </div>
+        </div>
       </div>
-    </main>
+    </AppShell>
+  );
+}
+
+function FilterRow() {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-xs uppercase tracking-wide text-muted-foreground">
+        Filters
+      </span>
+      {["All Statuses", "All Priorities", "All Departments"].map((label) => (
+        <button
+          key={label}
+          type="button"
+          className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-card/40 px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+        >
+          {label}
+          <ChevronDown className="size-3.5 text-muted-foreground" />
+        </button>
+      ))}
+    </div>
   );
 }

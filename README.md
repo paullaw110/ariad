@@ -61,6 +61,18 @@ See `docs/` for the current shared understanding of:
 - design-system / mockup guidance
 - decisions, open questions, and meeting summaries
 
+If you're opening the code for the first time, start with:
+- `docs/PROTOTYPE_GUIDE.md` — quick reference: how to run, what to look at, where to edit content
+- `docs/ARCHITECTURE.md` — what was built (routes, components, data model, page archetypes)
+- `docs/DECISIONS.md` — why each major call was made
+
+## QA
+A 42-test Playwright suite covers routes, page archetypes, and interactions:
+
+```bash
+npx playwright test          # headless run; requires dev server at :3000
+```
+
 ## Likely next additions
 - Sidebar
 - Data Table

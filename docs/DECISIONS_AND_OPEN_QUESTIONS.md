@@ -54,3 +54,36 @@ When something is still fuzzy, assume:
 - editable discovery stays separate from recommendation layers
 - approval and feedback should be visible and understandable
 - cross-product consistency beats one-off cleverness
+
+## Decisions made during the May 2026 prototype build
+
+For the full log of design + technical decisions made while building the prototype, see [DECISIONS.md](DECISIONS.md). Highlights that update the canonical brief:
+
+### Confirmed in May 12 mockup review
+- **5 phases for MVP**, not 6+1. Discovery → Orchestrate → Automate → Testing → Transformation Plan. Summary is read-only imported context, not a phase.
+- **Progress shows percentage + current phase name** (e.g. "60% · Orchestrate"), derived from `phasesApproved × 20%`.
+- **Outcomes table gets Owner + Team column** with avatar-group overflow.
+- **Per-outcome teams** (not org-wide), 8-10 stakeholders max, leadership-level.
+- **Feedback is field-anchored + threaded** — two-way conversation, not one-way Accept/Reject.
+- **Connectors live inside Discovery**, standardize on "connector" not "integration".
+
+### Reshaped the IA from the original product brief
+- **Gap is a tab inside Discovery**, not a peer phase (data flow: Discovery → Gap is computed, not authored)
+- **The new top-level Overview is the cross-cutting home** (queue / team / activity) — what was previously called Overview is renamed **Summary** (imported context dossier)
+- **Approve / Reject / Feedback is a reusable primitive**, not a per-page feature — drops onto findings, gap rows, scope items, phases, resources, gates
+
+### Status taxonomy
+- **3 user-facing states** everywhere reviewable: Needs you · Waiting · Done
+- **Amber = needs you**, gray = waiting, green = done; red reserved for high-severity risks + destructive actions; blue/primary reserved for active page + primary action; orange reserved for Owner role + brand mark
+- Stored status fields (`status`, `progress`, `approved`, `completion`, finding `needs_review`/`ai_suggestion`) all **dropped in favor of derivations**
+
+## Open questions still pending team input
+
+In addition to the original list:
+
+- **Connector backend shape** — Gus is still scoping the connector ingestion path; the prototype's Connectors page is fully mock
+- **Customer Relations → Zero handoff data shape** — Gus blocked on visibility into the upstream sales product
+- **Confidence-meter math** — currently derived from approval state + confirmed/total; production may want connector freshness + data quality signals folded in
+- **Phase-approval workflow** — flipping `phasesApproved` is a bare flag in the prototype; real flow likely has at least one Approver sign-off, possibly multi-approver
+- **Reject-cascade behavior** — does rejecting Phase 3 cascade-block Phase 4 regeneration, or just send Phase 3 back for revision?
+- **Owner-can-edit-anything vs. Approver-validates split** — brief says contributors can't overwrite approved content; prototype shows the visual states but doesn't enforce

@@ -62,3 +62,34 @@ Big takeaways:
 - Broadcom-based MVP direction is gaining weight
 - design-system understanding is a real prerequisite to design velocity
 - Zero still has a lot of infrastructure and systems-definition work before it feels stable
+
+## 2026-05-12 — Mockups Review (Paul, Brian, Khane, Gus)
+What mattered:
+- Paul walked through the working prototype (outcomes table + outcome workspace).
+- Khane validated the workspace-shell direction: rail grouped into Context · Current state · Recommendations · Plan + right inspector. Liked the "drilling down + rolling up" feel.
+- Outcome roster confirmed as **per-outcome**, 8-10 stakeholders max, leadership/manager/VP-level (not engineers). RBAC noted for backend.
+- Outcomes table needs an **Owner + Team** column with avatar-group overflow.
+- Progress column should show **percentage AND current stage name** ("60% · Orchestrate"), not just a number.
+- Khane set the MVP phase math: **5 phases × 20%** = honest progress signal. Drop the 0-100% guess.
+- Threaded feedback at the **field level** — same pattern Orchestrate already uses. Two-way conversations, not one-way Accept/Reject.
+- "Collaboration & Roles" full-page view is good content but the wrong entry point. Promote it to be the **landing Overview** for an outcome; rename the existing imported-context page to **Summary**.
+- **Connectors live inside Discovery** (alongside an AI interview), not as a standalone phase. Standardize vocab on "connector" (not "integration"). Each connector has input fields + secrets + schedule (daily/weekly/monthly).
+- Process: page-by-page sign-off in the next review so engineering can start building toward frozen mockups.
+- Gus had no design-side feedback yet — still scoping the connector ingestion path and the Customer Relations → Zero handoff data shape.
+
+Big takeaways:
+- Workspace shell is validated; prototype direction is correct
+- The next pass needs real content depth in phases 2-5 (Discovery / Gap / Orchestrate / Automate / Plan)
+- The 5-phase model with Summary as non-phase context is the agreed MVP
+- We're transitioning from "explore" mode to "lock down for engineering" mode
+
+## 2026-05-13 — Prototype build pass
+Not a meeting, but worth recording: the prototype was significantly extended after the May 12 review to address Khane's feedback. See [DECISIONS.md](DECISIONS.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for the full build log.
+
+Highlights:
+- Workspace IA finalized (Overview / Summary / Discovery+Gap / Orchestrate / Automate / Testing / Plan)
+- 5-phase math wired everywhere; lifecycle / progress / approval flags derived
+- Reusable approval primitives (`ApprovalTriplet`, `ApprovalBatchBar`, `TraceChip`, `ConfidenceMeter`) added and used across phases
+- All 5 phases now have realistic seeded content (Discovery findings, gap rows, scope cards, orchestrate phases, automate resources, testing gates)
+- Threaded feedback live on the Overview queue
+- 42-test Playwright QA suite passes
