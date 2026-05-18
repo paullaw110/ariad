@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import {
   ApprovalBatchBar,
@@ -12,7 +12,11 @@ import {
   RecommendationCard,
   TaskRow,
 } from "@/components/recommendation-card";
-import type { ApprovalState } from "@/lib/approval";
+import {
+  useAllLiveThreads,
+  useFeedbackThreadActions,
+  type ThreadSeed,
+} from "@/lib/feedback-threads-store";
 import type { OrchestratePlan } from "@/lib/recommendations";
 
 export function OrchestrateClient({
@@ -22,31 +26,40 @@ export function OrchestrateClient({
   plan: OrchestratePlan;
   outcomeId: string;
 }) {
-  const [phaseStates, setPhaseStates] = useState<Record<string, ApprovalState>>(
-    () => Object.fromEntries(plan.phases.map((p) => [p.id, p.approval]))
-  );
+  const liveThreads = useAllLiveThreads();
+  const actions = useFeedbackThreadActions();
+
+  const stateByPhase = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const t of liveThreads) m.set(t.itemId, t.state);
+    return m;
+  }, [liveThreads]);
+
+  const effective = (id: string, fallback: string) =>
+    stateByPhase.get(id) ?? fallback;
 
   const counts = useMemo(
-    () => summarizeApprovalStates(Object.values(phaseStates)),
-    [phaseStates]
+    () =>
+      summarizeApprovalStates(
+        plan.phases.map((p) => effective(p.id, p.approval) as never)
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [plan.phases, liveThreads]
   );
 
-  function setPhase(id: string, state: ApprovalState) {
-    setPhaseStates((prev) => ({ ...prev, [id]: state }));
-  }
   function approveAllPending() {
-    setPhaseStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "approved" : v])
-      )
-    );
+    for (const p of plan.phases) {
+      if (effective(p.id, p.approval) === "pending") {
+        actions.setState(p.id, "approved");
+      }
+    }
   }
   function rejectAllPending() {
-    setPhaseStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "rejected" : v])
-      )
-    );
+    for (const p of plan.phases) {
+      if (effective(p.id, p.approval) === "pending") {
+        actions.setState(p.id, "rejected");
+      }
+    }
   }
 
   const agentById = useMemo(
@@ -65,10 +78,20 @@ export function OrchestrateClient({
 
       <ul className="flex flex-col gap-3">
         {plan.phases.map((phase) => {
-          const state = phaseStates[phase.id] ?? "pending";
           const agents = phase.agentIds
             .map((id) => agentById[id])
             .filter(Boolean);
+          const seed: ThreadSeed = {
+            itemId: phase.id,
+            anchor: "orchestrate.recommendation",
+            summary: phase.title,
+            currentValue: phase.description,
+            proposedValue: `${phase.weeks} weeks · $${Math.round(phase.oneTimeCostUSD / 1000)}K · ${phase.risk} risk`,
+            section: "orchestrate",
+            targetStep: "orchestrate",
+            targetStepLabel: `Orchestrate → Phase ${phase.number}`,
+            targetSection: phase.title,
+          };
           return (
             <li key={phase.id}>
               <RecommendationCard
@@ -87,13 +110,14 @@ export function OrchestrateClient({
                   label: t.label,
                   href:
                     t.kind === "gap"
-                      ? `/outcomes/${outcomeId}/discovery?tab=gap`
+                      ? `/outcomes/${outcomeId}/discovery/gap`
                       : t.kind === "finding"
                       ? `/outcomes/${outcomeId}/discovery`
                       : undefined,
                 }))}
-                approval={state}
-                onApprovalChange={(next) => setPhase(phase.id, next)}
+                approval={phase.approval}
+                onApprovalChange={() => {}}
+                threadSeed={seed}
               >
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div className="flex flex-col gap-2">

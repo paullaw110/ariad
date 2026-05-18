@@ -23,7 +23,8 @@ export function getSectionStatus(
   if (
     sectionId === "overview" ||
     sectionId === "summary" ||
-    sectionId === "discovery.connectors"
+    sectionId === "discovery.connectors" ||
+    sectionId === "discovery.gap"
   ) {
     return { state: "ready" };
   }

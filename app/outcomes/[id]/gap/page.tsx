@@ -9,5 +9,5 @@ export default async function GapRedirect({
 }) {
   const { id } = await params;
   if (!getOutcome(id)) notFound();
-  redirect(`/outcomes/${id}/discovery?tab=gap`);
+  redirect(`/outcomes/${id}/discovery/gap`);
 }

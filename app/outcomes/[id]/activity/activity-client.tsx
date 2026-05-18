@@ -1,14 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Bot,
   Check,
   CheckCircle2,
+  ChevronRight,
+  CornerDownRight,
   History,
   Mail,
   MessageSquare,
+  Send,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -17,9 +22,11 @@ import {
 } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { CopilotFindingsList } from "@/components/copilot-findings-list";
 import { FeedbackThread } from "@/components/feedback-thread";
 import { InviteDialog, type InviteSubmission } from "@/components/invite-dialog";
 import { RoleBadge } from "@/components/role-badge";
+import { getOpenAiFindings } from "@/lib/copilot-findings";
 import {
   ROLE_DEFINITIONS,
   type FeedbackItem,
@@ -34,6 +41,79 @@ type LocalStakeholder = Stakeholder & { invited?: boolean };
 type Toast =
   | { kind: "accepted" | "rejected"; summary: string }
   | { kind: "invited"; summary: string };
+
+type AriadMessage = {
+  id: string;
+  role: "user" | "ariad";
+  body: string;
+  timestamp: string;
+  ctas?: { label: string; href: string }[];
+};
+
+function generateAriadResponse(
+  prompt: string,
+  ctx: {
+    pending: LocalFeedback[];
+    aiFindings: { dimensionLabel: string }[];
+    outcomeId: string;
+  }
+): AriadMessage {
+  const p = prompt.toLowerCase();
+  const id = `a-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const discPending = ctx.pending.filter((c) =>
+    c.section.startsWith("discovery")
+  ).length;
+
+  if (/(stuck|blocked|hold).*?(discov|going)/.test(p) || /why/.test(p)) {
+    return {
+      id,
+      role: "ariad",
+      timestamp: "just now",
+      body: `Discovery is held up by ${discPending} pending change requests spanning Technology, Data, Process, and Governance. None of them block each other — they can be decided in any order. The highest-leverage one is Anika's PII column flag, because Testing & Validation regenerates from it.`,
+      ctas: [
+        { label: "Review change requests", href: "#change-requests" },
+        {
+          label: "Open Discovery",
+          href: `/outcomes/${ctx.outcomeId}/discovery`,
+        },
+      ],
+    };
+  }
+
+  if (/(accept all|accepted all|approve all|if i accept)/.test(p)) {
+    return {
+      id,
+      role: "ariad",
+      timestamp: "just now",
+      body: `Accepting all ${ctx.pending.length} would trigger 12 downstream regenerations: Automate gets new KMS rules, PII masking, and cluster-aware topology; Testing & Validation gets encryption-coverage + PII regression tests; Orchestrate gets cutover sequencing. Estimated regen time: ~6 minutes. The only cost-impacting one is Anika's data-volume update (+1.8 TB ≈ +$11K/mo).`,
+    };
+  }
+
+  if (/(24h|24 hour|last day|recent|today|yesterday|since|change)/.test(p)) {
+    return {
+      id,
+      role: "ariad",
+      timestamp: "just now",
+      body: `In the last 24 hours: 3 new change requests landed (Anika — PII columns 3h ago; James — quarter-end freeze window 5h ago; David — Oracle RAC clusters 2h ago). Sarah Chen approved the migration coordinator assignment 20h ago. The Technology connector scan picked up 4 additional RAC clusters yesterday.`,
+    };
+  }
+
+  if (/(waiting|who|stakeholder|people|owner)/.test(p)) {
+    return {
+      id,
+      role: "ariad",
+      timestamp: "just now",
+      body: `Currently waiting on you (Sarah Chen): James Rodriguez (5h, freeze-window request), Anika Patel (3h, PII columns + overview metrics), David Park (2h, RAC clusters), Maria Thompson (30m, encryption controls). Nobody is downstream-blocked — all five are decisional, not dependency-locked.`,
+    };
+  }
+
+  return {
+    id,
+    role: "ariad",
+    timestamp: "just now",
+    body: `I can help with active change requests, downstream impact of accepting them, recent activity, who's waiting on what, or specific findings I've surfaced. Try one of the prompt chips or ask about a specific person, dimension, or finding.`,
+  };
+}
 
 const ROLE_ORDER: Role[] = ["owner", "approver", "contributor", "viewer"];
 
@@ -65,6 +145,73 @@ export function ActivityClient({
 
   const pending = feedback.filter((f) => f.status === "pending");
   const decided = feedback.filter((f) => f.status !== "pending");
+  const aiFindings = useMemo(
+    () => getOpenAiFindings(collaboration.outcomeId),
+    [collaboration.outcomeId]
+  );
+
+  const quickInsight = useMemo(() => {
+    const discoveryPending = pending.filter((p) =>
+      p.section.startsWith("discovery")
+    ).length;
+    if (pending.length === 0) {
+      return {
+        title: "All caught up.",
+        body: "No change requests waiting on a decision. Move into Discovery when you're ready.",
+        cta: { href: `/outcomes/${collaboration.outcomeId}/discovery`, label: "Open Discovery" },
+      };
+    }
+    if (discoveryPending > 0) {
+      const noun = discoveryPending === 1 ? "request" : "requests";
+      return {
+        title: `Your next move: clear the ${discoveryPending} change ${noun} blocking Discovery.`,
+        body:
+          aiFindings.length > 0
+            ? `Once cleared, Ariad has ${aiFindings.length} follow-up ${aiFindings.length === 1 ? "finding" : "findings"} queued for review.`
+            : "Decide them to advance to Orchestrate.",
+        cta: { href: "#change-requests", label: "Review queue" },
+      };
+    }
+    const noun = pending.length === 1 ? "request needs" : "requests need";
+    return {
+      title: `${pending.length} change ${noun} your decision.`,
+      body: "Decide them to keep the outcome moving.",
+      cta: { href: "#change-requests", label: "Review queue" },
+    };
+  }, [pending, aiFindings.length, collaboration.outcomeId]);
+
+  const [askDraft, setAskDraft] = useState("");
+  const [conversation, setConversation] = useState<AriadMessage[]>([]);
+  const [isThinking, setIsThinking] = useState(false);
+  const askSuggestions = [
+    "Why is Discovery stuck?",
+    `What if I accepted all ${pending.length} change requests?`,
+    "What changed in the last 24h?",
+    "Who's blocked on what?",
+  ];
+
+  function handleAsk(override?: string) {
+    const body = (override ?? askDraft).trim();
+    if (!body || isThinking) return;
+    setAskDraft("");
+    const userMsg: AriadMessage = {
+      id: `u-${Date.now()}`,
+      role: "user",
+      body,
+      timestamp: "just now",
+    };
+    setConversation((prev) => [...prev, userMsg]);
+    setIsThinking(true);
+    setTimeout(() => {
+      const response = generateAriadResponse(body, {
+        pending,
+        aiFindings,
+        outcomeId: collaboration.outcomeId,
+      });
+      setConversation((prev) => [...prev, response]);
+      setIsThinking(false);
+    }, 900);
+  }
 
   function flashToast(t: Toast) {
     setToast(t);
@@ -95,6 +242,182 @@ export function ActivityClient({
       kind: "invited",
       summary: `${stakeholder.name} invited as ${ROLE_DEFINITIONS[stakeholder.role].label}`,
     });
+  }
+
+  if (variant === "home") {
+    const isEmpty =
+      pending.length === 0 &&
+      decided.length === 0 &&
+      aiFindings.length === 0;
+
+    return (
+      <div className="flex flex-col gap-4">
+        {isEmpty ? (
+          /* First-visit empty state: send the user to Discovery */
+          <section className="rounded-2xl border border-primary/40 bg-primary/[0.06] p-6">
+            <div className="flex items-start gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+                <Sparkles className="size-4" />
+              </div>
+              <div className="flex flex-col gap-2">
+                <h2 className="text-base font-semibold">
+                  This outcome is brand new.
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  We haven&apos;t pulled any data in yet. Start with Discovery
+                  — connect a source or answer a few interview questions, and
+                  Ariad will populate the rest.
+                </p>
+                <Link
+                  href={`/outcomes/${collaboration.outcomeId}/discovery`}
+                  className="inline-flex h-8 w-fit items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                >
+                  Start with Discovery
+                  <ArrowRight className="size-3" />
+                </Link>
+              </div>
+            </div>
+          </section>
+        ) : null}
+
+        {/* Top row: Where to focus + Members */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* Where to focus */}
+          <section className="rounded-2xl border border-primary/30 bg-primary/[0.04]">
+            <header className="flex items-center gap-2 border-b border-primary/20 px-4 py-2.5">
+              <Sparkles className="size-3.5 text-primary" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-foreground/90">
+                Where to focus
+              </h3>
+            </header>
+            <div className="flex flex-col gap-2 px-4 py-3">
+              <p className="text-sm font-semibold text-foreground">
+                {quickInsight.title}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {quickInsight.body}
+              </p>
+              <Link
+                href={quickInsight.cta.href}
+                className="inline-flex h-7 w-fit items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                {quickInsight.cta.label}
+                <ArrowRight className="size-3" />
+              </Link>
+            </div>
+          </section>
+
+          {/* Members */}
+          <section className="rounded-2xl border border-card-border bg-card">
+            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+              <Users className="size-3.5 text-muted-foreground" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+                Members
+              </h3>
+              <span className="text-[10px] text-muted-foreground">
+                {stakeholders.length}
+              </span>
+            </header>
+            <div className="flex items-center gap-1.5 px-4 py-3">
+              {stakeholders.slice(0, 4).map((s) => (
+                <Avatar
+                  key={s.id}
+                  size="sm"
+                  className="size-8 border border-card-border"
+                >
+                  <AvatarFallback
+                    style={{
+                      backgroundColor: `hsl(${s.avatarHue}, 35%, 30%)`,
+                    }}
+                    className="text-[10px] text-foreground"
+                  >
+                    {s.name
+                      .split(" ")
+                      .map((p) => p[0])
+                      .join("")
+                      .slice(0, 2)}
+                  </AvatarFallback>
+                </Avatar>
+              ))}
+              <button
+                type="button"
+                onClick={() => setInviteOpen(true)}
+                className="flex size-8 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                aria-label="Invite member"
+              >
+                <UserPlus className="size-3.5" />
+              </button>
+            </div>
+          </section>
+        </div>
+
+        {/* Lower row: Change requests + Activity */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_304px]">
+          {/* Change requests (compact rows) */}
+          <section
+            id="change-requests"
+            className="scroll-mt-24 rounded-2xl border border-card-border bg-card"
+          >
+            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+              <MessageSquare className="size-3.5 text-muted-foreground" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+                Change requests
+              </h3>
+              <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-warning">
+                {pending.length} pending
+              </span>
+            </header>
+            {pending.length === 0 ? (
+              <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
+                <CheckCircle2 className="size-5 text-success" />
+                <p className="text-xs font-medium">Inbox zero</p>
+              </div>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border">
+                {pending.map((f) => (
+                  <CompactRequestRow
+                    key={f.id}
+                    item={f}
+                    onAccept={() => decide(f.id, "accepted")}
+                    onReject={() => decide(f.id, "rejected")}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {/* Activity */}
+          <section className="rounded-2xl border border-card-border bg-card">
+            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
+              <History className="size-3.5 text-muted-foreground" />
+              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+                Activity
+              </h3>
+            </header>
+            {decided.length === 0 ? (
+              <p className="px-4 py-6 text-center text-[10px] text-muted-foreground">
+                No activity yet.
+              </p>
+            ) : (
+              <ul className="flex flex-col divide-y divide-border">
+                {decided.slice(0, 4).map((d) => (
+                  <ActivityRow key={d.id} item={d} />
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        {toast ? <ActivityToast toast={toast} /> : null}
+
+        <InviteDialog
+          open={inviteOpen}
+          onOpenChange={setInviteOpen}
+          outcomeName={outcomeName}
+          onInvite={handleInvite}
+        />
+      </div>
+    );
   }
 
   return (
@@ -136,9 +459,9 @@ export function ActivityClient({
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <StatTile
             icon={<MessageSquare className="size-4 text-warning" />}
-            label="Pending feedback"
+            label="Pending requests"
             value={pending.length}
-            sub={pending.length === 1 ? "awaiting decision" : "awaiting decision"}
+            sub="awaiting decision"
           />
           <StatTile
             icon={<Users className="size-4 text-primary" />}
@@ -155,11 +478,14 @@ export function ActivityClient({
         </div>
       </header>
 
-      <section className="rounded-2xl border border-card-border bg-card">
+      <section
+        id="change-requests"
+        className="scroll-mt-24 rounded-2xl border border-card-border bg-card"
+      >
         <header className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
           <div className="flex items-center gap-2">
             <MessageSquare className="size-4 text-muted-foreground" />
-            <h3 className="text-sm font-semibold">Feedback queue</h3>
+            <h3 className="text-sm font-semibold">Change requests</h3>
             <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-warning">
               {pending.length} pending
             </span>
@@ -174,7 +500,7 @@ export function ActivityClient({
             <CheckCircle2 className="size-6 text-success" />
             <p className="text-sm font-medium">Inbox zero</p>
             <p className="text-xs text-muted-foreground">
-              No feedback waiting on a decision right now.
+              No change requests waiting on a decision right now.
             </p>
           </div>
         ) : (
@@ -185,11 +511,76 @@ export function ActivityClient({
                   item={f}
                   onAccept={() => decide(f.id, "accepted")}
                   onReject={() => decide(f.id, "rejected")}
+                  summary
                 />
               </li>
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="rounded-2xl border border-card-border bg-card">
+        <header className="flex items-center justify-between gap-3 border-b border-border px-6 py-4">
+          <div className="flex items-center gap-2">
+            <Bot className="size-4 text-muted-foreground" />
+            <h3 className="text-sm font-semibold">Ask Ariad</h3>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Pull mode: ask anything about this outcome, or pick up where Ariad has flagged something.
+          </p>
+        </header>
+        <div className="flex flex-col gap-4 px-6 py-5">
+          <div className="flex items-end gap-2">
+            <textarea
+              value={askDraft}
+              onChange={(e) => setAskDraft(e.target.value)}
+              placeholder="Ask Ariad about this outcome…"
+              rows={2}
+              className="flex-1 resize-none rounded-md border border-input bg-background/40 px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            />
+            <button
+              type="button"
+              disabled={!askDraft.trim()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send className="size-3.5" />
+              Ask
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
+              Try
+            </span>
+            {askSuggestions.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => setAskDraft(q)}
+                className="rounded-full border border-card-border bg-background/40 px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          {aiFindings.length > 0 ? (
+            <>
+              <div className="flex items-center gap-2 border-t border-border pt-4">
+                <Sparkles className="size-3.5 text-primary" />
+                <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
+                  Ariad has flagged
+                </span>
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {aiFindings.length} open
+                </span>
+              </div>
+              <CopilotFindingsList
+                items={aiFindings}
+                outcomeId={collaboration.outcomeId}
+              />
+            </>
+          ) : null}
+        </div>
       </section>
 
       <section className="rounded-2xl border border-card-border bg-card">
@@ -273,6 +664,151 @@ export function ActivityClient({
         onInvite={handleInvite}
       />
     </div>
+  );
+}
+
+function ConversationMessage({ msg }: { msg: AriadMessage }) {
+  if (msg.role === "user") {
+    return (
+      <li className="flex justify-end">
+        <div className="max-w-[85%] rounded-lg bg-primary/15 px-3 py-1.5">
+          <p className="whitespace-pre-wrap text-xs text-foreground/90">
+            {msg.body}
+          </p>
+        </div>
+      </li>
+    );
+  }
+  return (
+    <li className="flex flex-col gap-1.5 rounded-lg border border-primary/30 bg-primary/[0.04] px-3 py-2">
+      <header className="flex items-center gap-1.5">
+        <Bot className="size-3 text-primary" />
+        <span className="text-[10px] font-medium uppercase tracking-wide text-primary">
+          Ariad
+        </span>
+        <span className="text-[10px] text-muted-foreground">
+          · {msg.timestamp}
+        </span>
+      </header>
+      <p className="whitespace-pre-wrap text-xs leading-relaxed text-foreground/90">
+        {msg.body}
+      </p>
+      {msg.ctas && msg.ctas.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {msg.ctas.map((c) => (
+            <Link
+              key={c.href + c.label}
+              href={c.href}
+              className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              {c.label}
+              <ArrowRight className="size-3" />
+            </Link>
+          ))}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function CompactRequestRow({
+  item,
+  onAccept,
+  onReject,
+}: {
+  item: LocalFeedback;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
+  return (
+    <li className="flex flex-col gap-1.5 px-4 py-3">
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Avatar size="sm" className="size-6 shrink-0">
+            <AvatarFallback className="text-[10px]">
+              {item.submittedBy
+                .split(" ")
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)}
+            </AvatarFallback>
+          </Avatar>
+          <span className="truncate text-xs font-medium">
+            {item.submittedBy}
+          </span>
+          <RoleBadge role={item.submittedByRole} size="sm" />
+          <span className="shrink-0 text-[10px] text-muted-foreground">
+            · {item.submittedRelative}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={onReject}
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-card-border bg-card/40 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+          >
+            <X className="size-3" />
+            Reject
+          </button>
+          <button
+            type="button"
+            onClick={onAccept}
+            className="inline-flex h-6 items-center gap-1 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            <Check className="size-3" />
+            Accept
+          </button>
+        </div>
+      </header>
+      <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
+        <CornerDownRight className="size-2.5" />
+        <span>
+          {item.targetStepLabel} ·{" "}
+          <span className="text-foreground/80">{item.targetSection}</span>
+        </span>
+      </p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
+          <p className="truncate text-xs text-foreground/90">{item.summary}</p>
+        </div>
+        {item.rationale ? (
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] text-warning">
+            <MessageSquare className="size-2.5" />2
+          </span>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+function ActivityRow({ item }: { item: LocalFeedback }) {
+  const accepted = item.status === "accepted";
+  return (
+    <li className="flex items-start gap-2 px-4 py-2.5">
+      <span
+        className={cn(
+          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full",
+          accepted
+            ? "bg-success/15 text-success"
+            : "bg-destructive/15 text-destructive"
+        )}
+      >
+        {accepted ? <Check className="size-2.5" /> : <X className="size-2.5" />}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <p className="line-clamp-2 text-[11px] leading-snug">
+          <span className="text-muted-foreground">
+            {accepted ? "Accepted" : "Rejected"}:{" "}
+          </span>
+          <span className="font-medium">"{item.summary}"</span>
+        </p>
+        <p className="text-[10px] text-muted-foreground">
+          {accepted ? "Approved" : "Rejected"} by{" "}
+          {item.decisionBy ?? "Sarah Chen"} · {item.decisionRelative ?? "—"}
+        </p>
+      </div>
+    </li>
   );
 }
 

@@ -35,7 +35,7 @@ export default async function OutcomeOverviewPage({
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Overview</h1>
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-            Pending feedback, team, and recent activity for this outcome.
+            Change requests, Ariad suggestions, team, and recent activity for this outcome.
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -36,6 +36,9 @@ export function deriveActive(pathname: string, outcomeId: string): ActiveContext
       if (sub === "connectors") {
         return { phase: "discovery", itemId: "discovery.connectors" };
       }
+      if (sub === "gap") {
+        return { phase: "discovery", itemId: "discovery.gap" };
+      }
       const dim = (sub as DimensionId) ?? undefined;
       const validDim = DISCOVERY_DIMENSIONS.find((d) => d.id === dim);
       return {

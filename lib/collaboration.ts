@@ -497,6 +497,90 @@ export const COLLABORATION: Record<string, OutcomeCollaboration> = {
         ],
       },
       {
+        id: "fb-disc-tech-1",
+        submittedBy: "David Park",
+        submittedByRole: "approver",
+        submittedRelative: "2h ago",
+        status: "pending",
+        targetStep: "discovery",
+        targetStepLabel: "Discovery → Technology",
+        targetSection: "Source system inventory",
+        section: "discovery.technology",
+        summary: "Include the 4 Oracle RAC clusters missing from source inventory",
+        currentValue: "Inventory lists 43 standalone databases.",
+        proposedValue:
+          "Inventory lists 43 standalone databases + 4 Oracle RAC clusters (12 nodes total) — bringing the total to 47.",
+        rationale:
+          "The connector scan from yesterday surfaced 4 RAC clusters that were excluded from the original count because the auto-discovery script only counted primary listeners. The RAC topology materially changes the cutover plan.",
+        downstreamImpact: [
+          {
+            step: "automate",
+            label: "Automate",
+            hint: "Regenerates failover topology recommendations for clustered sources",
+          },
+          {
+            step: "transformation",
+            label: "Transformation Plan",
+            hint: "Adds cluster-aware cutover sequencing (~+2h to plan)",
+          },
+        ],
+      },
+      {
+        id: "fb-disc-data-1",
+        submittedBy: "Anika Patel",
+        submittedByRole: "contributor",
+        submittedRelative: "3h ago",
+        status: "pending",
+        targetStep: "discovery",
+        targetStepLabel: "Discovery → Data",
+        targetSection: "PII column classification",
+        section: "discovery.data",
+        summary: "Flag 12 additional PII columns missed by the auto-classifier",
+        currentValue:
+          "Auto-classifier identified 184 PII columns across the source databases.",
+        proposedValue:
+          "184 auto-classified + 12 manually-flagged PII columns (free-text notes fields containing customer identifiers).",
+        rationale:
+          "The auto-classifier only looks at column names and inferred types. Free-text notes columns in the CRM schema contain customer IDs that need the same masking treatment.",
+        downstreamImpact: [
+          {
+            step: "automate",
+            label: "Automate",
+            hint: "Adds 12 masking rules to the data pipeline",
+          },
+          {
+            step: "testing",
+            label: "Testing & Validation",
+            hint: "Adds PII-leak regression tests for the new columns",
+          },
+        ],
+      },
+      {
+        id: "fb-disc-process-1",
+        submittedBy: "James Rodriguez",
+        submittedByRole: "approver",
+        submittedRelative: "5h ago",
+        status: "pending",
+        targetStep: "discovery",
+        targetStepLabel: "Discovery → Process",
+        targetSection: "Change-freeze windows",
+        section: "discovery.process",
+        summary: "Add quarter-end financial close as a hard freeze window",
+        currentValue:
+          "Process section lists weekend maintenance windows only.",
+        proposedValue:
+          "Adds the 5 business days bracketing quarter-end as a hard freeze (no schema changes, no cutover).",
+        rationale:
+          "Finance ops won't sign off on a cutover during close. We hit this on the last platform migration and lost 2 weeks rescheduling.",
+        downstreamImpact: [
+          {
+            step: "orchestrate",
+            label: "Orchestrate",
+            hint: "Removes 5 calendar weeks from the cutover-window candidates",
+          },
+        ],
+      },
+      {
         id: "fb-2",
         submittedBy: "Anika Patel",
         submittedByRole: "contributor",

@@ -1,12 +1,11 @@
 "use client";
 
-import { useState } from "react";
-import { Bot, MessageSquare, Plug, User } from "lucide-react";
+import { Bot, Plug, User } from "lucide-react";
 
 import { ApprovalTriplet } from "@/components/approval-triplet";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ConfidenceMeter, confidenceFromPercent } from "@/components/confidence-meter";
-import type { ApprovalState } from "@/lib/approval";
+import { InlineFeedbackThread } from "@/components/inline-feedback-thread";
 import type { Stakeholder } from "@/lib/collaboration";
 import {
   findingApproval,
@@ -14,6 +13,8 @@ import {
   type DiscoveryFinding,
   type FindingOrigin,
 } from "@/lib/discovery";
+import { useThread, type ThreadSeed } from "@/lib/feedback-threads-store";
+import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
 
 const ORIGIN_STYLE: Record<
@@ -41,14 +42,33 @@ export function FindingCard({
   finding,
   stakeholders,
   confidencePct,
+  dimensionId,
+  dimensionLabel,
 }: {
   finding: DiscoveryFinding;
   stakeholders: Stakeholder[];
   /** Confidence for this finding 0-100. Approved = 100, pending = 50, rejected/in_thread = 25. */
   confidencePct?: number;
+  /** Optional dimension context — wires the thread to the right discovery section. */
+  dimensionId?: DimensionId;
+  dimensionLabel?: string;
 }) {
-  const [state, setState] = useState<ApprovalState>(findingApproval(finding));
-  const [threadCount, setThreadCount] = useState(0);
+  const fallback = findingApproval(finding);
+  const seed: ThreadSeed = {
+    itemId: finding.id,
+    anchor: "discovery.finding",
+    summary: finding.title,
+    currentValue: finding.description,
+    proposedValue: finding.description,
+    section: dimensionId ? `discovery.${dimensionId}` : "discovery",
+    targetStep: "discovery",
+    targetStepLabel: dimensionLabel
+      ? `Discovery → ${dimensionLabel}`
+      : "Discovery",
+    targetSection: finding.title,
+  };
+  const thread = useThread(seed, fallback);
+  const state = thread.state;
   const origin = findingOrigin(finding);
   const originConf = ORIGIN_STYLE[origin];
   const OriginIcon = originConf.Icon;
@@ -63,10 +83,12 @@ export function FindingCard({
 
   return (
     <article
+      id={`thread-${finding.id}`}
       data-finding={finding.id}
+      data-thread-id={finding.id}
       data-approval={state}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors",
+        "flex flex-col gap-3 rounded-xl border bg-card p-4 transition-colors scroll-mt-32",
         state === "approved"
           ? "border-success/30"
           : state === "rejected"
@@ -117,23 +139,20 @@ export function FindingCard({
         {finding.description}
       </p>
 
-      <footer className="flex items-center justify-between gap-3 border-t border-border pt-3">
-        <button
-          type="button"
-          onClick={() => setThreadCount((c) => c + 1)}
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <MessageSquare className="size-3" />
-          {threadCount === 0 ? "Start thread" : `${threadCount} reply`}
-        </button>
+      <footer className="flex items-center justify-end gap-3 border-t border-border pt-3">
         <ApprovalTriplet
           state={state}
+          isOpen={thread.isOpen}
           size="sm"
-          onApprove={() => setState("approved")}
-          onReject={() => setState("rejected")}
-          onFeedback={() => setState("in_thread")}
+          onApprove={() => thread.setState("approved")}
+          onReject={() => thread.setState("rejected")}
+          onFeedback={() => thread.toggle()}
         />
       </footer>
+
+      {thread.isOpen ? (
+        <InlineFeedbackThread seed={seed} fallbackApproval={fallback} />
+      ) : null}
     </article>
   );
 }

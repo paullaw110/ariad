@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -12,8 +11,10 @@ import {
 } from "lucide-react";
 
 import { ApprovalTriplet } from "@/components/approval-triplet";
+import { InlineFeedbackThread } from "@/components/inline-feedback-thread";
 import { TraceChip, type TraceTarget } from "@/components/trace-chip";
 import type { ApprovalState } from "@/lib/approval";
+import { useThread, type ThreadSeed } from "@/lib/feedback-threads-store";
 import { cn } from "@/lib/utils";
 
 export type RecommendationVariant = "phase" | "resource" | "gate";
@@ -49,6 +50,7 @@ export function RecommendationCard({
   traceTargets = [],
   approval,
   onApprovalChange,
+  threadSeed,
   children,
   footer,
 }: {
@@ -59,9 +61,29 @@ export function RecommendationCard({
   traceTargets?: TraceTarget[];
   approval: ApprovalState;
   onApprovalChange: (state: ApprovalState) => void;
+  /** When provided, the card switches to store-backed mode: approval state and
+   *  the feedback button toggle a shared in-session thread. `onApprovalChange`
+   *  is ignored in this mode. */
+  threadSeed?: ThreadSeed;
   children?: React.ReactNode;
   footer?: React.ReactNode;
 }) {
+  if (threadSeed) {
+    return (
+      <StoreBackedRecommendationCard
+        variant={variant}
+        title={title}
+        description={description}
+        meta={meta}
+        traceTargets={traceTargets}
+        threadSeed={threadSeed}
+        fallbackApproval={approval}
+        footer={footer}
+      >
+        {children}
+      </StoreBackedRecommendationCard>
+    );
+  }
   return (
     <article
       data-variant={variant}
@@ -77,6 +99,111 @@ export function RecommendationCard({
           : "border-card-border"
       )}
     >
+      <CardHeader
+        meta={meta}
+        title={title}
+        description={description}
+        traceTargets={traceTargets}
+      />
+
+      {children}
+
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+        <div className="flex items-center gap-2">{footer}</div>
+        <ApprovalTriplet
+          state={approval}
+          size="sm"
+          onApprove={() => onApprovalChange("approved")}
+          onReject={() => onApprovalChange("rejected")}
+          onFeedback={() => onApprovalChange("in_thread")}
+        />
+      </footer>
+    </article>
+  );
+}
+
+function StoreBackedRecommendationCard({
+  variant,
+  title,
+  description,
+  meta,
+  traceTargets,
+  threadSeed,
+  fallbackApproval,
+  children,
+  footer,
+}: {
+  variant: RecommendationVariant;
+  title: string;
+  description?: string;
+  meta?: RecommendationMeta;
+  traceTargets: TraceTarget[];
+  threadSeed: ThreadSeed;
+  fallbackApproval: ApprovalState;
+  children?: React.ReactNode;
+  footer?: React.ReactNode;
+}) {
+  const thread = useThread(threadSeed, fallbackApproval);
+  const state = thread.state;
+
+  return (
+    <article
+      id={`thread-${threadSeed.itemId}`}
+      data-variant={variant}
+      data-thread-id={threadSeed.itemId}
+      data-approval={state}
+      className={cn(
+        "flex flex-col gap-3 rounded-xl border bg-card p-5 transition-colors scroll-mt-32",
+        state === "approved"
+          ? "border-success/30"
+          : state === "rejected"
+          ? "border-destructive/30 opacity-60"
+          : state === "in_thread"
+          ? "border-primary/30"
+          : "border-card-border"
+      )}
+    >
+      <CardHeader
+        meta={meta}
+        title={title}
+        description={description}
+        traceTargets={traceTargets}
+      />
+
+      {children}
+
+      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+        <div className="flex items-center gap-2">{footer}</div>
+        <ApprovalTriplet
+          state={state}
+          isOpen={thread.isOpen}
+          size="sm"
+          onApprove={() => thread.setState("approved")}
+          onReject={() => thread.setState("rejected")}
+          onFeedback={() => thread.toggle()}
+        />
+      </footer>
+
+      {thread.isOpen ? (
+        <InlineFeedbackThread seed={threadSeed} fallbackApproval={fallbackApproval} />
+      ) : null}
+    </article>
+  );
+}
+
+function CardHeader({
+  meta,
+  title,
+  description,
+  traceTargets,
+}: {
+  meta?: RecommendationMeta;
+  title: string;
+  description?: string;
+  traceTargets: TraceTarget[];
+}) {
+  return (
+    <>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -108,20 +235,7 @@ export function RecommendationCard({
           ))}
         </div>
       ) : null}
-
-      {children}
-
-      <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-        <div className="flex items-center gap-2">{footer}</div>
-        <ApprovalTriplet
-          state={approval}
-          size="sm"
-          onApprove={() => onApprovalChange("approved")}
-          onReject={() => onApprovalChange("rejected")}
-          onFeedback={() => onApprovalChange("in_thread")}
-        />
-      </footer>
-    </article>
+    </>
   );
 }
 

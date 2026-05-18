@@ -8,23 +8,27 @@ import {
   Inbox,
   MessageSquare,
   Sparkles,
-  UserPlus,
-  Users,
   X,
 } from "lucide-react";
 
+import { AriadChat } from "@/components/ariad-chat";
 import { RoleBadge } from "@/components/role-badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import type { OutcomeCollaboration, FeedbackItem } from "@/lib/collaboration";
-import { getDiscovery, type DiscoveryFinding } from "@/lib/discovery";
+import { getOpenAiFindings } from "@/lib/copilot-findings";
+import {
+  liveThreadToFeedbackItem,
+  useAllLiveThreads,
+  useReopenThread,
+  type LiveThread,
+} from "@/lib/feedback-threads-store";
 import { cn } from "@/lib/utils";
 
-type TabId = "feedback" | "copilot" | "people" | "activity";
+type TabId = "feedback" | "copilot" | "activity";
 
 const TABS: Array<{ id: TabId; label: string; Icon: React.ComponentType<{ className?: string }> }> = [
-  { id: "feedback", label: "Feedback", Icon: MessageSquare },
-  { id: "copilot", label: "Co-pilot", Icon: Bot },
-  { id: "people", label: "People", Icon: Users },
+  { id: "copilot", label: "Ariad", Icon: Bot },
+  { id: "feedback", label: "Requests", Icon: MessageSquare },
   { id: "activity", label: "Activity", Icon: Inbox },
 ];
 
@@ -37,7 +41,21 @@ export function InspectorPanel({
   collaboration: OutcomeCollaboration | undefined;
   activeSection: string;
 }) {
-  const [tab, setTab] = useState<TabId>("feedback");
+  const [tab, setTab] = useState<TabId>("copilot");
+  const liveThreads = useAllLiveThreads();
+  const reopenThread = useReopenThread();
+
+  // Overview already has Change requests + Activity rendered on-page, so the
+  // inspector only needs Ariad there.
+  const isOverview = activeSection === "overview";
+  const visibleTabs = isOverview
+    ? TABS.filter((t) => t.id === "copilot")
+    : TABS;
+  const effectiveTab: TabId = isOverview ? "copilot" : tab;
+
+  const liveThreadsForSection = liveThreads
+    .filter((t) => t.state === "in_thread")
+    .filter((t) => sectionMatches(t.seed.section, activeSection));
 
   const allFeedback = collaboration?.feedback ?? [];
   const pendingForSection = allFeedback
@@ -46,13 +64,9 @@ export function InspectorPanel({
   const decidedForSection = allFeedback
     .filter((f) => f.status !== "pending")
     .filter((f) => sectionMatches(f.section, activeSection));
+  const feedbackBadgeCount = pendingForSection.length + liveThreadsForSection.length;
 
-  const discovery = getDiscovery(outcomeId);
-  const allAiSurfaced = (discovery?.dimensions ?? []).flatMap((d) =>
-    d.findings
-      .filter((f) => f.aiSurfaced && f.status === "open" && f.approval !== "rejected")
-      .map((f) => ({ finding: f, dimensionLabel: d.label, dimensionId: d.id }))
-  );
+  const allAiSurfaced = getOpenAiFindings(outcomeId);
   const aiForSection = allAiSurfaced.filter((item) => {
     if (!activeSection || activeSection === "overview") return true;
     if (activeSection === "discovery") return true;
@@ -66,8 +80,8 @@ export function InspectorPanel({
   return (
     <aside className="flex w-[320px] shrink-0 flex-col border-l border-sidebar-border bg-sidebar/30">
       <div className="flex h-9 shrink-0 items-center gap-1 border-b border-sidebar-border px-2">
-        {TABS.map((t) => {
-          const isActive = tab === t.id;
+        {visibleTabs.map((t) => {
+          const isActive = effectiveTab === t.id;
           return (
             <button
               key={t.id}
@@ -82,9 +96,9 @@ export function InspectorPanel({
             >
               <t.Icon className="size-3.5" />
               {t.label}
-              {t.id === "feedback" && pendingForSection.length > 0 ? (
+              {t.id === "feedback" && feedbackBadgeCount > 0 ? (
                 <span className="rounded-full bg-warning/20 px-1.5 text-[10px] font-semibold text-warning">
-                  {pendingForSection.length}
+                  {feedbackBadgeCount}
                 </span>
               ) : null}
               {t.id === "copilot" && aiForSection.length > 0 ? (
@@ -97,7 +111,7 @@ export function InspectorPanel({
         })}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex min-h-0 flex-1 flex-col p-3">
         <div className="mb-3 flex items-center justify-between text-[10px] uppercase tracking-wide text-muted-foreground/70">
           <span>Scope: {prettySection(activeSection)}</span>
           <Link
@@ -108,17 +122,33 @@ export function InspectorPanel({
           </Link>
         </div>
 
-        {tab === "feedback" ? (
-          <FeedbackList items={pendingForSection} />
-        ) : tab === "copilot" ? (
-          <CopilotList items={aiForSection} outcomeId={outcomeId} />
-        ) : tab === "people" ? (
-          <PeopleList
-            stakeholders={collaboration?.stakeholders ?? []}
+        {effectiveTab === "feedback" ? (
+          <div className="flex-1 overflow-y-auto">
+            <FeedbackList
+              items={pendingForSection}
+              liveThreads={liveThreadsForSection}
+              onReopenThread={(itemId) => {
+                reopenThread(itemId);
+                if (typeof document !== "undefined") {
+                  requestAnimationFrame(() => {
+                    document
+                      .getElementById(`thread-${itemId}`)
+                      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  });
+                }
+              }}
+            />
+          </div>
+        ) : effectiveTab === "copilot" ? (
+          <AriadChat
             outcomeId={outcomeId}
+            section={activeSection}
+            aiFindings={aiForSection}
           />
         ) : (
-          <ActivityList items={decidedForSection} />
+          <div className="flex-1 overflow-y-auto">
+            <ActivityList items={decidedForSection} />
+          </div>
         )}
       </div>
     </aside>
@@ -144,18 +174,56 @@ function prettySection(s: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-function FeedbackList({ items }: { items: FeedbackItem[] }) {
-  if (items.length === 0) {
+function FeedbackList({
+  items,
+  liveThreads,
+  onReopenThread,
+}: {
+  items: FeedbackItem[];
+  liveThreads: LiveThread[];
+  onReopenThread: (itemId: string) => void;
+}) {
+  if (items.length === 0 && liveThreads.length === 0) {
     return (
       <EmptyState
         icon={<Check className="size-4 text-success" />}
-        title="No pending feedback"
+        title="No pending requests"
         sub="Nothing waiting on a decision in this section."
       />
     );
   }
   return (
     <ul className="flex flex-col gap-2">
+      {liveThreads.map((t) => {
+        const item = liveThreadToFeedbackItem(t, { name: "you", role: "owner" });
+        return (
+          <li
+            key={`live-${t.itemId}`}
+            className="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/[0.04] p-3"
+          >
+            <header className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                <MessageSquare className="size-2.5" />
+                Live thread
+              </span>
+              <span className="ml-auto text-[10px] text-muted-foreground">
+                {t.messages.length} {t.messages.length === 1 ? "reply" : "replies"}
+              </span>
+            </header>
+            <p className="text-xs font-medium leading-snug">{item.summary || t.seed.targetSection}</p>
+            <p className="line-clamp-2 text-[10px] text-muted-foreground">
+              {t.seed.targetStepLabel}
+            </p>
+            <button
+              type="button"
+              onClick={() => onReopenThread(t.itemId)}
+              className="self-end rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              Open thread →
+            </button>
+          </li>
+        );
+      })}
       {items.map((f) => (
         <li
           key={f.id}
@@ -200,134 +268,6 @@ function FeedbackList({ items }: { items: FeedbackItem[] }) {
             >
               <Check className="inline size-3" /> Accept
             </button>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function PeopleList({
-  stakeholders,
-  outcomeId,
-}: {
-  stakeholders: OutcomeCollaboration["stakeholders"];
-  outcomeId: string;
-}) {
-  const inviteHref = `/outcomes/${outcomeId}/activity?invite=1`;
-  if (stakeholders.length === 0) {
-    return (
-      <div className="flex flex-col gap-3">
-        <EmptyState
-          icon={<Users className="size-4 text-muted-foreground" />}
-          title="No collaborators yet"
-          sub="Invite contributors and approvers to this outcome."
-        />
-        <Link
-          href={inviteHref}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-        >
-          <UserPlus className="size-3.5" />
-          Invite collaborator
-        </Link>
-      </div>
-    );
-  }
-  return (
-    <>
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
-          {stakeholders.length} on this outcome
-        </span>
-        <Link
-          href={inviteHref}
-          className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/15"
-        >
-          <UserPlus className="size-3" />
-          Invite
-        </Link>
-      </div>
-      <ul className="flex flex-col gap-1">
-      {stakeholders.map((s) => (
-        <li
-          key={s.id}
-          className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-accent/40"
-        >
-          <Avatar size="sm" className="size-7">
-            <AvatarFallback
-              style={{ backgroundColor: `hsl(${s.avatarHue}, 35%, 30%)` }}
-              className="text-foreground text-[10px]"
-            >
-              {s.name
-                .split(" ")
-                .map((p) => p[0])
-                .join("")
-                .slice(0, 2)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-xs font-medium">{s.name}</span>
-            <span className="truncate text-[10px] text-muted-foreground">
-              {s.title}
-            </span>
-          </div>
-          <RoleBadge role={s.role} size="sm" />
-        </li>
-      ))}
-      </ul>
-    </>
-  );
-}
-
-function CopilotList({
-  items,
-  outcomeId,
-}: {
-  items: { finding: DiscoveryFinding; dimensionLabel: string; dimensionId: string }[];
-  outcomeId: string;
-}) {
-  if (items.length === 0) {
-    return (
-      <EmptyState
-        icon={<Bot className="size-4 text-muted-foreground" />}
-        title="No AI suggestions"
-        sub="The co-pilot will surface findings here as connectors return data."
-      />
-    );
-  }
-  return (
-    <ul className="flex flex-col gap-2">
-      {items.map(({ finding, dimensionLabel, dimensionId }) => (
-        <li
-          key={finding.id}
-          className="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3"
-        >
-          <header className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-              <Bot className="size-2.5" />
-              AI · {dimensionLabel}
-            </span>
-            <span className="text-[10px] text-muted-foreground">
-              {finding.updatedRelative}
-            </span>
-          </header>
-          <p className="text-xs font-medium leading-snug">{finding.title}</p>
-          <p className="line-clamp-2 text-[11px] text-muted-foreground">
-            {finding.description}
-          </p>
-          <div className="flex items-center justify-end gap-1">
-            <button
-              type="button"
-              className="rounded-md px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              Dismiss
-            </button>
-            <Link
-              href={`/outcomes/${outcomeId}/discovery/${dimensionId}`}
-              className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              Open in {dimensionLabel}
-            </Link>
           </div>
         </li>
       ))}

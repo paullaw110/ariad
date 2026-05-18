@@ -1,14 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Sparkles } from "lucide-react";
+import { ArrowLeft, Plug } from "lucide-react";
 
 import { ApprovalCard } from "@/components/approval-card";
-import { FindingCard } from "@/components/finding-card";
+import { DimensionBody } from "@/components/dimension-body";
+import { DimensionConnectorBadges } from "@/components/dimension-connector-badges";
 import { getCollaboration } from "@/lib/collaboration";
-import {
-  dimensionCompletion,
-  getDimension,
-} from "@/lib/discovery";
+import { getDimension } from "@/lib/discovery";
 import { getOutcome } from "@/lib/outcomes";
 import { getSectionStatus } from "@/lib/outcome-status";
 import { DISCOVERY_DIMENSIONS, type DimensionId } from "@/lib/section-state";
@@ -31,12 +29,32 @@ export default async function DimensionPage({
   const stakeholders = collab?.stakeholders ?? [];
   const status = getSectionStatus(id, `discovery.${dimension}`);
 
+  if (!data) {
+    return (
+      <div className="flex flex-col gap-6">
+        <header>
+          <Link
+            href={`/outcomes/${id}/discovery`}
+            className="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeft className="size-3" />
+            Discovery
+          </Link>
+          <h1 className="mt-3 text-2xl font-bold tracking-tight capitalize">
+            {dimension}
+          </h1>
+        </header>
+        <p className="text-sm text-muted-foreground">
+          Discovery has not been started for this dimension yet.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <ApprovalCard
-        status={status}
-        sectionLabel={data?.label ?? "Dimension"}
-      />
+      <ApprovalCard status={status} sectionLabel={data.label} />
+
       <header className="flex flex-col gap-3">
         <Link
           href={`/outcomes/${id}/discovery`}
@@ -47,61 +65,28 @@ export default async function DimensionPage({
         </Link>
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight capitalize">
-              {data?.label ?? dimension}
-            </h1>
+            <h1 className="text-2xl font-bold tracking-tight">{data.label}</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              {data?.description ??
-                "No description for this dimension yet."}
+              {data.description}
             </p>
           </div>
-          {data ? (
-            <div className="flex items-center gap-3 rounded-lg border border-card-border bg-card px-3 py-2">
-              <div className="flex flex-col items-end">
-                <span className="text-xs font-semibold tabular-nums">
-                  {dimensionCompletion(data)}%
-                </span>
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  complete
-                </span>
-              </div>
-              <div className="h-8 w-px bg-border" />
-              <div className="flex flex-col">
-                <span className="text-xs font-medium">
-                  {data.findings.length} findings
-                </span>
-                <span className="text-[10px] text-muted-foreground">
-                  {data.findings.filter((f) => f.status === "confirmed").length}{" "}
-                  confirmed
-                </span>
-              </div>
-            </div>
-          ) : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
+            <Plug className="size-3" />
+            Sources
+          </span>
+          <DimensionConnectorBadges dimensionId={data.id} />
+          <Link
+            href={`/outcomes/${id}/discovery/connectors`}
+            className="inline-flex items-center gap-1 rounded-full border border-card-border bg-card/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            Configure sources
+          </Link>
         </div>
       </header>
 
-      {!data || data.findings.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-card/40 px-6 py-16 text-center">
-          <p className="text-base font-semibold">No findings yet</p>
-          <p className="max-w-md text-sm text-muted-foreground">
-            Add findings manually, or invite the AI co-pilot to draft an initial
-            baseline for this dimension.
-          </p>
-          <button
-            type="button"
-            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            <Sparkles className="size-3.5" />
-            Generate with AI co-pilot
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {data.findings.map((f) => (
-            <FindingCard key={f.id} finding={f} stakeholders={stakeholders} />
-          ))}
-        </div>
-      )}
+      <DimensionBody dimension={data} stakeholders={stakeholders} />
     </div>
   );
 }

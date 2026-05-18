@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Cpu, Database, Network, ShieldCheck, Sparkles } from "lucide-react";
 
 import {
@@ -10,12 +10,16 @@ import {
 import { RecommendationCard } from "@/components/recommendation-card";
 import type { ApprovalState } from "@/lib/approval";
 import {
+  useAllLiveThreads,
+  useFeedbackThreadActions,
+  type ThreadSeed,
+} from "@/lib/feedback-threads-store";
+import {
   type AutomatePlan,
   type AutomateResource,
   type ResourceCategory,
 } from "@/lib/recommendations";
 import type { DimensionId } from "@/lib/section-state";
-import { cn } from "@/lib/utils";
 
 const CATEGORY_META: Record<
   ResourceCategory,
@@ -51,13 +55,25 @@ export function AutomateClient({
   plan: AutomatePlan;
   outcomeId: string;
 }) {
-  const [states, setStates] = useState<Record<string, ApprovalState>>(() =>
-    Object.fromEntries(plan.resources.map((r) => [r.id, r.approval]))
-  );
+  const liveThreads = useAllLiveThreads();
+  const actions = useFeedbackThreadActions();
+
+  const stateById = useMemo(() => {
+    const m = new Map<string, ApprovalState>();
+    for (const t of liveThreads) m.set(t.itemId, t.state);
+    return m;
+  }, [liveThreads]);
+
+  const effective = (id: string, fallback: ApprovalState): ApprovalState =>
+    stateById.get(id) ?? fallback;
 
   const counts = useMemo(
-    () => summarizeApprovalStates(Object.values(states)),
-    [states]
+    () =>
+      summarizeApprovalStates(
+        plan.resources.map((r) => effective(r.id, r.approval))
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [plan.resources, liveThreads]
   );
 
   const totalMonthly = plan.resources.reduce(
@@ -83,22 +99,19 @@ export function AutomateClient({
     return map;
   }, [plan.resources]);
 
-  function setState(id: string, state: ApprovalState) {
-    setStates((prev) => ({ ...prev, [id]: state }));
-  }
   function approveAllPending() {
-    setStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "approved" : v])
-      )
-    );
+    for (const r of plan.resources) {
+      if (effective(r.id, r.approval) === "pending") {
+        actions.setState(r.id, "approved");
+      }
+    }
   }
   function rejectAllPending() {
-    setStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "rejected" : v])
-      )
-    );
+    for (const r of plan.resources) {
+      if (effective(r.id, r.approval) === "pending") {
+        actions.setState(r.id, "rejected");
+      }
+    }
   }
 
   return (
@@ -167,7 +180,19 @@ export function AutomateClient({
               </span>
             </header>
             <ul className="flex flex-col gap-3 p-4">
-              {resources.map((r) => (
+              {resources.map((r) => {
+                const seed: ThreadSeed = {
+                  itemId: r.id,
+                  anchor: "automate.recommendation",
+                  summary: r.name,
+                  currentValue: r.description,
+                  proposedValue: r.config,
+                  section: "automate",
+                  targetStep: "automate",
+                  targetStepLabel: `Automate → ${conf.label}`,
+                  targetSection: r.name,
+                };
+                return (
                 <li key={r.id}>
                   <RecommendationCard
                     variant="resource"
@@ -182,12 +207,13 @@ export function AutomateClient({
                       {
                         kind: r.traceTo.kind,
                         label: r.traceTo.label,
-                        href: `/outcomes/${outcomeId}/discovery?tab=gap`,
+                        href: `/outcomes/${outcomeId}/discovery/gap`,
                         tone: "warning",
                       },
                     ]}
-                    approval={states[r.id] ?? "pending"}
-                    onApprovalChange={(next) => setState(r.id, next)}
+                    approval={r.approval}
+                    onApprovalChange={() => {}}
+                    threadSeed={seed}
                   >
                     <div className="rounded-md border border-border bg-background/40 px-3 py-2">
                       <p className="font-mono text-[11px] leading-snug text-muted-foreground">
@@ -196,7 +222,8 @@ export function AutomateClient({
                     </div>
                   </RecommendationCard>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         );

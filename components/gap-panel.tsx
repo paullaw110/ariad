@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { AlertTriangle, Building2, Database, GitBranch, ShieldCheck, Users as UsersIcon } from "lucide-react";
 
 import {
@@ -8,7 +8,14 @@ import {
   summarizeApprovalStates,
 } from "@/components/approval-batch-bar";
 import { ApprovalTriplet } from "@/components/approval-triplet";
+import { InlineFeedbackThread } from "@/components/inline-feedback-thread";
 import type { ApprovalState } from "@/lib/approval";
+import {
+  useAllLiveThreads,
+  useFeedbackThreadActions,
+  useThread,
+  type ThreadSeed,
+} from "@/lib/feedback-threads-store";
 import type { GapRow, OutcomeGap, ScopeItem, Severity } from "@/lib/gap";
 import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
@@ -36,48 +43,47 @@ const SEVERITY_STYLE: Record<Severity, string> = {
 };
 
 export function GapPanel({ gap }: { gap: OutcomeGap }) {
-  const [rowStates, setRowStates] = useState<Record<string, ApprovalState>>(
-    () => Object.fromEntries(gap.rows.map((r) => [r.id, r.approval]))
-  );
-  const [scopeStates, setScopeStates] = useState<Record<string, ApprovalState>>(
-    () => Object.fromEntries(gap.scopeItems.map((s) => [s.id, s.approval]))
-  );
+  const liveThreads = useAllLiveThreads();
+  const actions = useFeedbackThreadActions();
+
+  const liveByItem = useMemo(() => {
+    const m = new Map<string, ApprovalState>();
+    for (const t of liveThreads) m.set(t.itemId, t.state);
+    return m;
+  }, [liveThreads]);
 
   const combinedStates = useMemo(
-    () => [...Object.values(rowStates), ...Object.values(scopeStates)],
-    [rowStates, scopeStates]
+    () => [
+      ...gap.rows.map((r) => liveByItem.get(r.id) ?? r.approval),
+      ...gap.scopeItems.map((s) => liveByItem.get(s.id) ?? s.approval),
+    ],
+    [gap.rows, gap.scopeItems, liveByItem]
   );
   const counts = summarizeApprovalStates(combinedStates);
 
-  function setRow(id: string, state: ApprovalState) {
-    setRowStates((prev) => ({ ...prev, [id]: state }));
-  }
-  function setScope(id: string, state: ApprovalState) {
-    setScopeStates((prev) => ({ ...prev, [id]: state }));
-  }
   function approveAllPending() {
-    setRowStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "approved" : v])
-      )
-    );
-    setScopeStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "approved" : v])
-      )
-    );
+    for (const r of gap.rows) {
+      if ((liveByItem.get(r.id) ?? r.approval) === "pending") {
+        actions.setState(r.id, "approved");
+      }
+    }
+    for (const s of gap.scopeItems) {
+      if ((liveByItem.get(s.id) ?? s.approval) === "pending") {
+        actions.setState(s.id, "approved");
+      }
+    }
   }
   function rejectAllPending() {
-    setRowStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "rejected" : v])
-      )
-    );
-    setScopeStates((prev) =>
-      Object.fromEntries(
-        Object.entries(prev).map(([k, v]) => [k, v === "pending" ? "rejected" : v])
-      )
-    );
+    for (const r of gap.rows) {
+      if ((liveByItem.get(r.id) ?? r.approval) === "pending") {
+        actions.setState(r.id, "rejected");
+      }
+    }
+    for (const s of gap.scopeItems) {
+      if ((liveByItem.get(s.id) ?? s.approval) === "pending") {
+        actions.setState(s.id, "rejected");
+      }
+    }
   }
 
   const rowsByDimension = useMemo(() => {
@@ -179,51 +185,7 @@ export function GapPanel({ gap }: { gap: OutcomeGap }) {
             </header>
             <ul className="flex flex-col divide-y divide-border">
               {rows.map((r) => (
-                <li key={r.id} className="flex flex-col gap-3 px-4 py-3">
-                  <header className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <h4 className="text-sm font-medium">{r.area}</h4>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0 text-[10px] font-medium uppercase tracking-wide",
-                          SEVERITY_STYLE[r.severity]
-                        )}
-                      >
-                        {r.severity}
-                      </span>
-                    </div>
-                    <span className="font-mono text-xs tabular-nums text-warning">
-                      {r.gapPercent}%
-                    </span>
-                  </header>
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                    <div className="rounded-lg border border-border bg-background/40 p-2.5">
-                      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                        Current
-                      </span>
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                        {r.currentState}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-primary/30 bg-primary/5 p-2.5">
-                      <span className="text-[10px] uppercase tracking-wide text-primary">
-                        Target
-                      </span>
-                      <p className="mt-1 text-xs leading-relaxed text-foreground">
-                        {r.targetState}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-end">
-                    <ApprovalTriplet
-                      state={rowStates[r.id] ?? "pending"}
-                      size="sm"
-                      onApprove={() => setRow(r.id, "approved")}
-                      onReject={() => setRow(r.id, "rejected")}
-                      onFeedback={() => setRow(r.id, "in_thread")}
-                    />
-                  </div>
-                </li>
+                <GapRowItem key={r.id} row={r} />
               ))}
             </ul>
           </section>
@@ -264,32 +226,112 @@ export function GapPanel({ gap }: { gap: OutcomeGap }) {
         </header>
 
         {gap.scopeItems.map((s) => (
-          <ControlledScopeCard
-            key={s.id}
-            item={{ ...s, approval: scopeStates[s.id] ?? s.approval }}
-            onApprovalChange={(next) => setScope(s.id, next)}
-          />
+          <ControlledScopeCard key={s.id} item={s} />
         ))}
       </section>
     </div>
   );
 }
 
-function ControlledScopeCard({
-  item,
-  onApprovalChange,
-}: {
-  item: ScopeItem;
-  onApprovalChange: (state: ApprovalState) => void;
-}) {
+function GapRowItem({ row }: { row: GapRow }) {
+  const seed: ThreadSeed = {
+    itemId: row.id,
+    anchor: "discovery.gap.row",
+    summary: row.area,
+    currentValue: row.currentState,
+    proposedValue: row.targetState,
+    section: `discovery.${row.dimension}`,
+    targetStep: "discovery",
+    targetStepLabel: `Discovery → ${row.dimension.charAt(0).toUpperCase() + row.dimension.slice(1)}`,
+    targetSection: row.area,
+  };
+  const thread = useThread(seed, row.approval);
+
+  return (
+    <li
+      id={`thread-${row.id}`}
+      data-thread-id={row.id}
+      data-approval={thread.state}
+      className={cn(
+        "flex flex-col gap-3 px-4 py-3 scroll-mt-32",
+        thread.state === "rejected" && "opacity-60"
+      )}
+    >
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h4 className="text-sm font-medium">{row.area}</h4>
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0 text-[10px] font-medium uppercase tracking-wide",
+              SEVERITY_STYLE[row.severity]
+            )}
+          >
+            {row.severity}
+          </span>
+        </div>
+        <span className="font-mono text-xs tabular-nums text-warning">
+          {row.gapPercent}%
+        </span>
+      </header>
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+        <div className="rounded-lg border border-border bg-background/40 p-2.5">
+          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+            Current
+          </span>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            {row.currentState}
+          </p>
+        </div>
+        <div className="rounded-lg border border-primary/30 bg-primary/5 p-2.5">
+          <span className="text-[10px] uppercase tracking-wide text-primary">
+            Target
+          </span>
+          <p className="mt-1 text-xs leading-relaxed text-foreground">
+            {row.targetState}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center justify-end">
+        <ApprovalTriplet
+          state={thread.state}
+          isOpen={thread.isOpen}
+          size="sm"
+          onApprove={() => thread.setState("approved")}
+          onReject={() => thread.setState("rejected")}
+          onFeedback={() => thread.toggle()}
+        />
+      </div>
+      {thread.isOpen ? (
+        <InlineFeedbackThread seed={seed} fallbackApproval={row.approval} />
+      ) : null}
+    </li>
+  );
+}
+
+function ControlledScopeCard({ item }: { item: ScopeItem }) {
   const dimensionLabel = item.dimension.charAt(0).toUpperCase() + item.dimension.slice(1);
-  const state = item.approval;
+  const seed: ThreadSeed = {
+    itemId: item.id,
+    anchor: "discovery.gap.scope",
+    summary: item.title,
+    currentValue: item.summary,
+    proposedValue: item.whyNeeded,
+    section: `discovery.${item.dimension}`,
+    targetStep: "discovery",
+    targetStepLabel: `Discovery → Scope · ${dimensionLabel}`,
+    targetSection: item.title,
+  };
+  const thread = useThread(seed, item.approval);
+  const state = thread.state;
+
   return (
     <article
+      id={`thread-${item.id}`}
       data-scope={item.id}
+      data-thread-id={item.id}
       data-approval={state}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-card p-5 transition-colors",
+        "flex flex-col gap-3 rounded-xl border bg-card p-5 transition-colors scroll-mt-32",
         state === "approved"
           ? "border-success/30"
           : state === "rejected"
@@ -340,12 +382,17 @@ function ControlledScopeCard({
       <footer className="flex items-center justify-end gap-3 border-t border-border pt-3">
         <ApprovalTriplet
           state={state}
+          isOpen={thread.isOpen}
           size="sm"
-          onApprove={() => onApprovalChange("approved")}
-          onReject={() => onApprovalChange("rejected")}
-          onFeedback={() => onApprovalChange("in_thread")}
+          onApprove={() => thread.setState("approved")}
+          onReject={() => thread.setState("rejected")}
+          onFeedback={() => thread.toggle()}
         />
       </footer>
+
+      {thread.isOpen ? (
+        <InlineFeedbackThread seed={seed} fallbackApproval={item.approval} />
+      ) : null}
     </article>
   );
 }

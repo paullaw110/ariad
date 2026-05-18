@@ -30,40 +30,60 @@ export function FeedbackThread({
   onReject,
   currentUser = { name: "Sarah Chen", role: "owner" },
   initialMessages,
+  messages: controlledMessages,
+  onReply,
   density = "default",
+  summary = false,
 }: {
   item: FeedbackItem;
   onAccept: () => void;
   onReject: () => void;
   currentUser?: { name: string; role: Role };
   initialMessages?: ThreadMessage[];
+  /** When provided, the thread is fully controlled — caller manages persistence. */
+  messages?: ThreadMessage[];
+  /** Called with the reply body when the user submits. Used together with `messages`. */
+  onReply?: (body: string) => void;
   density?: "default" | "compact";
+  /** When true, omit the Current/Proposed diff and the downstream-impact callout.
+   *  Use on triage surfaces (e.g. the outcome overview queue) where the goal is to
+   *  scan many items rather than weigh each one. */
+  summary?: boolean;
 }) {
-  const seed: ThreadMessage[] = initialMessages ?? [
-    {
-      id: `${item.id}-msg-0`,
-      author: item.submittedBy,
-      role: item.submittedByRole,
-      relative: item.submittedRelative,
-      body: item.rationale,
-    },
-  ];
-  const [messages, setMessages] = useState<ThreadMessage[]>(seed);
+  const seed: ThreadMessage[] =
+    initialMessages ??
+    (item.rationale
+      ? [
+          {
+            id: `${item.id}-msg-0`,
+            author: item.submittedBy,
+            role: item.submittedByRole,
+            relative: item.submittedRelative,
+            body: item.rationale,
+          },
+        ]
+      : []);
+  const [localMessages, setLocalMessages] = useState<ThreadMessage[]>(seed);
+  const messages = controlledMessages ?? localMessages;
   const [draft, setDraft] = useState("");
 
   function addReply() {
     const body = draft.trim();
     if (!body) return;
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `${item.id}-msg-${prev.length}`,
-        author: currentUser.name,
-        role: currentUser.role,
-        relative: "just now",
-        body,
-      },
-    ]);
+    if (onReply) {
+      onReply(body);
+    } else {
+      setLocalMessages((prev) => [
+        ...prev,
+        {
+          id: `${item.id}-msg-${prev.length}`,
+          author: currentUser.name,
+          role: currentUser.role,
+          relative: "just now",
+          body,
+        },
+      ]);
+    }
     setDraft("");
   }
 
@@ -104,48 +124,52 @@ export function FeedbackThread({
 
       <p className="text-sm font-medium text-foreground">{item.summary}</p>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div className="flex flex-col gap-2 rounded-lg border border-border bg-background/40 p-3">
-          <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
-            Current
-          </span>
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {item.currentValue}
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
-          <span className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-primary">
-            <Sparkles className="size-3" />
-            Proposed
-          </span>
-          <p className="text-xs leading-relaxed text-foreground">
-            {item.proposedValue}
-          </p>
-        </div>
-      </div>
-
-      {hasImpact ? (
-        <div className="flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-warning">
-            <AlertTriangle className="size-3.5" />
-            If accepted, the following will regenerate
+      {summary ? null : (
+        <>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="flex flex-col gap-2 rounded-lg border border-border bg-background/40 p-3">
+              <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                Current
+              </span>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {item.currentValue}
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+              <span className="flex items-center gap-1 text-[10px] uppercase tracking-wide text-primary">
+                <Sparkles className="size-3" />
+                Proposed
+              </span>
+              <p className="text-xs leading-relaxed text-foreground">
+                {item.proposedValue}
+              </p>
+            </div>
           </div>
-          <ul className="flex flex-col gap-1.5 text-xs">
-            {item.downstreamImpact.map((imp) => (
-              <li key={imp.step} className="flex items-start gap-2">
-                <ArrowRight className="mt-0.5 size-3 shrink-0 text-warning" />
-                <span>
-                  <span className="font-medium text-foreground">{imp.label}:</span>{" "}
-                  <span className="text-muted-foreground">{imp.hint}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : (
-        <p className="text-xs italic text-muted-foreground">
-          No downstream sections will regenerate.
-        </p>
+
+          {hasImpact ? (
+            <div className="flex flex-col gap-2 rounded-lg border border-warning/30 bg-warning/5 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-warning">
+                <AlertTriangle className="size-3.5" />
+                If accepted, the following will regenerate
+              </div>
+              <ul className="flex flex-col gap-1.5 text-xs">
+                {item.downstreamImpact.map((imp) => (
+                  <li key={imp.step} className="flex items-start gap-2">
+                    <ArrowRight className="mt-0.5 size-3 shrink-0 text-warning" />
+                    <span>
+                      <span className="font-medium text-foreground">{imp.label}:</span>{" "}
+                      <span className="text-muted-foreground">{imp.hint}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-xs italic text-muted-foreground">
+              No downstream sections will regenerate.
+            </p>
+          )}
+        </>
       )}
 
       <section className="flex flex-col gap-2 rounded-lg border border-border bg-background/30 p-3">

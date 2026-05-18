@@ -3,11 +3,14 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { FeedbackThreadToast } from "@/components/feedback-thread-toast";
 import { InspectorPanel } from "@/components/inspector-panel";
 import { OutcomeContextBar } from "@/components/outcome-context-bar";
 import { PhaseStrip } from "@/components/phase-strip";
 import { WorkspaceRail } from "@/components/workspace-rail";
+import { AriadChatProvider } from "@/lib/ariad-chat-store";
 import type { OutcomeCollaboration } from "@/lib/collaboration";
+import { FeedbackThreadsProvider } from "@/lib/feedback-threads-store";
 import type { Outcome } from "@/lib/outcomes";
 import { activePhase } from "@/lib/phases";
 import { deriveActive } from "@/lib/section-state";
@@ -45,30 +48,35 @@ export function OutcomeWorkspaceShell({
   }, [inspectorOpen, hydrated]);
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
-      <OutcomeContextBar
-        outcome={outcome}
-        projectPhase={projectPhase}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen((v) => !v)}
-      />
-      <PhaseStrip
-        active={projectPhase}
-        phasesApproved={outcome.phasesApproved}
-      />
-      <div className="flex min-h-0 flex-1">
-        <WorkspaceRail outcomeId={outcome.id} activeItemId={active.itemId} />
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6">
-          {children}
+    <FeedbackThreadsProvider>
+      <AriadChatProvider>
+      <div className="flex h-full min-h-0 flex-1 flex-col">
+        <OutcomeContextBar
+          outcome={outcome}
+          projectPhase={projectPhase}
+          inspectorOpen={inspectorOpen}
+          onToggleInspector={() => setInspectorOpen((v) => !v)}
+        />
+        <PhaseStrip
+          active={projectPhase}
+          phasesApproved={outcome.phasesApproved}
+        />
+        <div className="flex min-h-0 flex-1">
+          <WorkspaceRail outcomeId={outcome.id} activeItemId={active.itemId} />
+          <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6">
+            {children}
+          </div>
+          {inspectorOpen ? (
+            <InspectorPanel
+              outcomeId={outcome.id}
+              collaboration={collaboration}
+              activeSection={active.itemId}
+            />
+          ) : null}
         </div>
-        {inspectorOpen ? (
-          <InspectorPanel
-            outcomeId={outcome.id}
-            collaboration={collaboration}
-            activeSection={active.itemId}
-          />
-        ) : null}
+        <FeedbackThreadToast />
       </div>
-    </div>
+      </AriadChatProvider>
+    </FeedbackThreadsProvider>
   );
 }

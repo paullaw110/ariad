@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 export function ApprovalTriplet({
   state,
+  isOpen,
   onApprove,
   onReject,
   onFeedback,
@@ -14,6 +15,9 @@ export function ApprovalTriplet({
   variant = "buttons",
 }: {
   state: ApprovalState;
+  /** Whether an inline feedback thread is currently expanded. Drives the
+   *  feedback button label (Feedback / Close thread / Reopen thread). */
+  isOpen?: boolean;
   onApprove?: () => void;
   onReject?: () => void;
   onFeedback?: () => void;
@@ -84,7 +88,7 @@ export function ApprovalTriplet({
         <button
           type="button"
           onClick={onFeedback}
-          aria-label="Open feedback"
+          aria-label={isOpen ? "Close feedback thread" : state === "in_thread" ? "Reopen feedback thread" : "Open feedback thread"}
           className={cn(
             "inline-flex items-center gap-1 rounded-md border border-card-border bg-card/40 font-medium transition-colors",
             "hover:bg-primary/10 hover:text-primary",
@@ -95,7 +99,7 @@ export function ApprovalTriplet({
           )}
         >
           <MessageSquare className={iconSize} />
-          Feedback
+          {isOpen ? "Close thread" : state === "in_thread" ? "Reopen thread" : "Feedback"}
         </button>
         <button
           type="button"

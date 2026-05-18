@@ -8,7 +8,7 @@ const ROUTES = [
   `/outcomes/${OUTCOME_ID}`,
   `/outcomes/${OUTCOME_ID}/summary`,
   `/outcomes/${OUTCOME_ID}/discovery`,
-  `/outcomes/${OUTCOME_ID}/discovery?tab=gap`,
+  `/outcomes/${OUTCOME_ID}/discovery/gap`,
   `/outcomes/${OUTCOME_ID}/discovery/technology`,
   `/outcomes/${OUTCOME_ID}/discovery/data`,
   `/outcomes/${OUTCOME_ID}/discovery/process`,
@@ -25,7 +25,9 @@ const REDIRECTS: Array<{ from: string; toContains: string }> = [
   { from: `/outcomes/${OUTCOME_ID}/activity`, toContains: `/outcomes/${OUTCOME_ID}` },
   { from: `/outcomes/${OUTCOME_ID}/collaboration`, toContains: `/outcomes/${OUTCOME_ID}` },
   { from: `/outcomes/${OUTCOME_ID}/transformation`, toContains: `/outcomes/${OUTCOME_ID}/plan` },
-  { from: `/outcomes/${OUTCOME_ID}/gap`, toContains: `/outcomes/${OUTCOME_ID}/discovery?tab=gap` },
+  { from: `/outcomes/${OUTCOME_ID}/gap`, toContains: `/outcomes/${OUTCOME_ID}/discovery/gap` },
+  { from: `/outcomes/${OUTCOME_ID}/discovery?tab=gap`, toContains: `/outcomes/${OUTCOME_ID}/discovery/gap` },
+  { from: `/outcomes/${OUTCOME_ID}/discovery?tab=connectors`, toContains: `/outcomes/${OUTCOME_ID}/discovery/connectors` },
 ];
 
 const consoleErrors: Array<{ url: string; text: string }> = [];
@@ -150,13 +152,19 @@ test.describe("Overview (home)", () => {
 });
 
 test.describe("Discovery hub + dimensions", () => {
-  test("dimensions tab shows 5 cards with confidence meters", async ({ page }) => {
+  test("hub renders 2-step wizard + tabs + carried-over CR context", async ({ page }) => {
     await page.goto(`/outcomes/${OUTCOME_ID}/discovery`);
-    for (const label of ["Technology", "Data", "Process", "People", "Governance"]) {
-      await expect(page.getByRole("heading", { name: label }).first()).toBeVisible();
-    }
-    // At least one confidence meter visible (Low/Medium/High label)
-    await expect(page.locator("text=/^(LOW|MEDIUM|HIGH)$/i").first()).toBeVisible();
+    // h1
+    await expect(page.getByRole("heading", { name: "Discovery", level: 1 })).toBeVisible();
+    // Tabs
+    await expect(page.getByRole("link", { name: /^Discovery$/ }).first()).toBeVisible();
+    await expect(page.locator("a", { hasText: /Gap/ }).first()).toBeVisible();
+    // 2-step wizard
+    await expect(page.locator("text=/Step 1 of 2/")).toBeVisible();
+    await expect(page.locator("text=/Step 2 of 2/")).toBeVisible();
+    // Carried-over CR context (stakeholders + outcome summary)
+    await expect(page.locator("text=From Customer Relations")).toBeVisible();
+    await expect(page.getByText("Sarah Chen").first()).toBeVisible();
   });
 
   test("dimension page renders findings with origin chips and approval triplet", async ({ page }) => {
@@ -183,11 +191,12 @@ test.describe("Discovery hub + dimensions", () => {
 
 test.describe("Gap tab", () => {
   test("renders overall + dimension gaps + scope items + batch bar", async ({ page }) => {
-    await page.goto(`/outcomes/${OUTCOME_ID}/discovery?tab=gap`);
-    await expect(page.locator("text=/53%/").first()).toBeVisible(); // overall
-    // Per-dimension breakdown
-    for (const pct of ["58%", "52%", "62%", "48%", "45%"]) {
-      await expect(page.locator(`text=${pct}`).first()).toBeVisible();
+    await page.goto(`/outcomes/${OUTCOME_ID}/discovery/gap`);
+    // Overall gap header is now live-derived; assert structural presence + "Overall gap" label
+    await expect(page.locator("text=/Overall gap/i").first()).toBeVisible();
+    // Five dimension labels render (live percentages may differ from seed)
+    for (const label of ["technology", "data", "process", "people", "governance"]) {
+      await expect(page.locator(`text=/${label}/i`).first()).toBeVisible();
     }
     // Batch bar
     await expect(page.getByRole("button", { name: /Approve all pending/ })).toBeVisible();
@@ -198,7 +207,7 @@ test.describe("Gap tab", () => {
   });
 
   test("Approve all pending flips counts", async ({ page }) => {
-    await page.goto(`/outcomes/${OUTCOME_ID}/discovery?tab=gap`);
+    await page.goto(`/outcomes/${OUTCOME_ID}/discovery/gap`);
     await page.getByRole("button", { name: /Approve all pending/ }).click();
     // Counts should reflect approval. Look for "20 of 20 approved" (15 rows + 5 scope = 20)
     await expect(page.locator("text=/20 of 20 approved/")).toBeVisible();
@@ -330,6 +339,70 @@ test.describe("Bell tray after step", () => {
     await expect(viewAll).toBeVisible();
     const href = await viewAll.getAttribute("href");
     expect(href).toContain(`/outcomes/`);
+  });
+});
+
+test.describe("Triage signal", () => {
+  test("outcomes list shows the Needs you pill on at least one row", async ({ page }) => {
+    await page.goto("/");
+    // The "Needs you" header column exists
+    await expect(
+      page.locator("table thead th", { hasText: "Needs you" })
+    ).toBeVisible();
+    // At least one row carries a count > 0 — Sarah Chen owns
+    // enterprise-data-migration which has pending feedback + open findings
+    const rowsWithCount = page.locator(
+      "tr[data-needs-you]:not([data-needs-you='0'])"
+    );
+    await expect(rowsWithCount.first()).toBeVisible();
+    // The metric tile shows a non-zero count
+    await expect(page.getByTestId("needs-you-tile")).toContainText(/[1-9]/);
+  });
+
+  test("default sort places Needs you > 0 above zeros", async ({ page }) => {
+    await page.goto("/");
+    const counts = await page.evaluate(() => {
+      const rows = Array.from(
+        document.querySelectorAll<HTMLTableRowElement>(
+          "tr[data-needs-you]"
+        )
+      );
+      return rows.map((r) => Number(r.dataset.needsYou ?? "0"));
+    });
+    // No zero-count row should appear before a non-zero row.
+    let sawZero = false;
+    for (const n of counts) {
+      if (n === 0) sawZero = true;
+      else if (sawZero) {
+        throw new Error(
+          `Sort violation: non-zero (${n}) appeared after a zero. Order: ${counts.join(",")}`
+        );
+      }
+    }
+    // And at least one of each is present, otherwise the test is vacuous.
+    expect(counts.some((n) => n > 0)).toBe(true);
+    expect(counts.some((n) => n === 0)).toBe(true);
+  });
+
+  test("Show only outcomes that need me filter hides zero-count rows", async ({ page }) => {
+    await page.goto("/");
+    const allRows = page.locator("tr[data-needs-you]");
+    const baseCount = await allRows.count();
+    const nonZeroCount = await page
+      .locator("tr[data-needs-you]:not([data-needs-you='0'])")
+      .count();
+
+    // Pre-flight: there are both kinds, otherwise the filter test is vacuous
+    expect(baseCount).toBeGreaterThan(nonZeroCount);
+
+    await page.getByTestId("only-mine-filter").click();
+    const filteredCount = await page.locator("tr[data-needs-you]").count();
+    expect(filteredCount).toBe(nonZeroCount);
+
+    // Toggle back off — restores the full list
+    await page.getByTestId("only-mine-filter").click();
+    const restored = await page.locator("tr[data-needs-you]").count();
+    expect(restored).toBe(baseCount);
   });
 });
 

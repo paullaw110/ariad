@@ -2,7 +2,58 @@ import type { ApprovalState } from "./approval";
 import type { DimensionId } from "./section-state";
 
 export type FindingStatus = "open" | "confirmed";
-export type FindingOrigin = "connector" | "ai" | "human";
+export type FindingOrigin = "connector" | "ai" | "ai-corrected" | "human";
+
+export type FindingSeverity = "attention" | "critical";
+
+/** Cloud-readiness self-assessment shown on stakeholder cards. */
+export type StakeholderSkillLevel = "None" | "Basic" | "Intermediate" | "Advanced";
+/** Modernization stance shown as the right-side stakeholder badge. */
+export type StakeholderStance =
+  | "Champion"
+  | "Cautious"
+  | "Neutral"
+  | "Resistant";
+
+/**
+ * Subset of finding fields the user can correct inline. Used as the shape for
+ * both the in-state patch and the diff payload in a CorrectionEvent.
+ */
+export type FindingPatch = Partial<
+  Pick<
+    DiscoveryFinding,
+    "title" | "version" | "location" | "description" | "category" | "severity"
+  >
+>;
+
+export type CorrectionEventStatus = "applied" | "pending" | "approved" | "rejected";
+
+export interface RelatedFindingRef {
+  id: string;
+  title: string;
+  dimensionId: string;
+}
+
+export interface CorrectionEvent {
+  id: string;
+  findingId: string;
+  findingTitle: string;
+  dimensionId: string;
+  patch: FindingPatch;
+  previous: FindingPatch;
+  byStakeholderName?: string;
+  atRelative: string;
+  /** "applied" for trivial; "pending" for structural until an approver signs off. */
+  status: CorrectionEventStatus;
+  /** Approver name when status === "approved" or "rejected". */
+  decidedBy?: string;
+  /** Display name of the approver responsible while pending. */
+  approverName?: string;
+  /** Other findings that mention this correction's subject — Ariad suggests review. */
+  relatedFindings: RelatedFindingRef[];
+  /** Related finding IDs the user has dismissed from the suggestion list. */
+  dismissedRelated: string[];
+}
 
 export interface DiscoveryFinding {
   id: string;
@@ -17,6 +68,32 @@ export interface DiscoveryFinding {
   description: string;
   contributorIds: string[];
   updatedRelative: string;
+  /** Short subtitle line — e.g. "Enterprise Resource Planning". */
+  category?: string;
+  /** Version line — e.g. "ECC 6.0 EHP7". */
+  version?: string;
+  /** Deployment location — e.g. "On-premises (DC-East)". */
+  location?: string;
+  /** Severity badge shown on the per-finding card. */
+  severity?: FindingSeverity;
+
+  /* ── Stakeholder-card fields ──────────────────────────────────────────────
+   * When `stakeholderRole` is present the card renders the People-dim layout
+   * (name + role/department, cloud-skill chip, stance badge, owned-systems
+   * chips) instead of the default system card. All other fields above remain
+   * meaningful — `title` is the stakeholder's name, `description` is the
+   * short rationale ("Primary sponsor for modernization…"). */
+
+  /** Role title — e.g. "VP Engineering", "DBA Lead". */
+  stakeholderRole?: string;
+  /** Department they sit in — e.g. "Engineering". */
+  stakeholderDepartment?: string;
+  /** Cloud-readiness self-assessment. */
+  stakeholderSkill?: StakeholderSkillLevel;
+  /** Modernization stance. */
+  stakeholderStance?: StakeholderStance;
+  /** Systems this stakeholder owns / is responsible for (chip row). */
+  ownedSystems?: string[];
 }
 
 /** Default approval state derived from status when no explicit value is set. */
@@ -32,12 +109,29 @@ export function findingOrigin(finding: DiscoveryFinding): FindingOrigin {
   return "human";
 }
 
+/** Apply a correction patch on top of a seed finding. */
+export function applyFindingPatch(
+  finding: DiscoveryFinding,
+  patch: FindingPatch | undefined
+): DiscoveryFinding {
+  if (!patch) return finding;
+  return { ...finding, ...patch };
+}
+
 export interface DiscoveryDimension {
   id: DimensionId;
   label: string;
   description: string;
   findings: DiscoveryFinding[];
   contributorIds: string[];
+  /** Narrative summary shown above the system list. */
+  summary?: string;
+  /** AI co-pilot hint shown alongside the confidence meter. */
+  aiPrompt?: string;
+  /** Mock count of inter-system dependencies for the stat tiles. */
+  dependencyCount?: number;
+  /** Mock count of dependencies still needing info. */
+  dependenciesNeedInfo?: number;
 }
 
 export interface OutcomeDiscovery {
@@ -373,37 +467,81 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         id: "technology",
         label: "Technology",
         description: "Systems, infrastructure, and platform inventory.",
+        summary:
+          "Core systems (SAP ERP, Oracle DB, .NET APIs) identified. Gaps remain around middleware dependencies, undocumented integrations, and custom ABAP extent. Infrastructure hosting details partially captured.",
+        aiPrompt:
+          "What middleware connects your systems? Are there undocumented APIs?",
+        dependencyCount: 5,
+        dependenciesNeedInfo: 3,
         contributorIds: ["anika-patel", "david-park"],
         findings: [
           {
-            id: "tech-1",
-            title: "47 source databases catalogued",
-            status: "confirmed",
+            id: "tech-sap",
+            title: "SAP ERP",
+            category: "Enterprise Resource Planning",
+            version: "ECC 6.0 EHP7",
+            location: "On-premises (DC-East)",
+            severity: "attention",
+            status: "open",
             aiSurfaced: false,
             description:
-              "Oracle ECC 6.0 (31), SQL Server 2016 (10), PostgreSQL 11 (6). Inventory verified against CMDB.",
+              "End of mainstream maintenance 2027. Custom ABAP modules detected (47 programs).",
             contributorIds: ["anika-patel"],
             updatedRelative: "1d ago",
           },
           {
-            id: "tech-2",
-            title: "Connection pooler capacity may be insufficient for cutover load",
+            id: "tech-oracle",
+            title: "Oracle Database",
+            category: "Relational Database",
+            version: "12c Release 2",
+            location: "On-premises (DC-East)",
+            severity: "critical",
             status: "open",
             aiSurfaced: true,
             description:
-              "Current PgBouncer config allows 500 connections; modeled cutover spike is 720. Recommend +50% headroom.",
-            contributorIds: [],
+              "Extended support ends April 2026. 340 stored procedures and triggers detected — high migration risk.",
+            contributorIds: ["anika-patel"],
             updatedRelative: "2h ago",
           },
           {
-            id: "tech-3",
-            title: "Cross-region replication enabled on 31/47 databases",
+            id: "tech-dotnet",
+            title: ".NET APIs",
+            category: "Integration Layer",
+            version: ".NET Framework 4.7",
+            location: "On-premises (DC-East) · 3 services",
+            severity: "attention",
+            status: "open",
+            aiSurfaced: true,
+            description:
+              "Three monolithic services, no OpenAPI specs. Authentication mix of Basic and Windows Auth.",
+            contributorIds: [],
+            updatedRelative: "5h ago",
+          },
+          {
+            id: "tech-sqlserver",
+            title: "SQL Server",
+            category: "Relational Database",
+            version: "2016 Standard",
+            location: "On-premises (DC-West) · 10 instances",
             status: "open",
             aiSurfaced: false,
             description:
-              "16 databases lack a DR replica. Confirm whether these are intentional (dev/test) or coverage gaps.",
+              "10 instances supporting reporting workloads. Mainstream support ended; extended support runs through 2027.",
             contributorIds: ["david-park"],
-            updatedRelative: "5h ago",
+            updatedRelative: "6h ago",
+          },
+          {
+            id: "tech-middleware",
+            title: "Middleware (IBM MQ)",
+            category: "Message Bus",
+            version: "9.1",
+            location: "On-premises (DC-East)",
+            status: "open",
+            aiSurfaced: true,
+            description:
+              "Connects SAP ERP and Oracle Database to downstream consumers. Number of subscribers and queue depth not yet documented.",
+            contributorIds: [],
+            updatedRelative: "8h ago",
           },
         ],
       },
@@ -411,6 +549,12 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         id: "data",
         label: "Data",
         description: "Schemas, data volumes, classifications, and quality.",
+        summary:
+          "12.4 TB across 47 source databases. PII patterns flagged in 12 tables; masking strategy not yet aligned with Governance. HR schema drift unresolved.",
+        aiPrompt:
+          "Which datasets are business-critical for the cutover window?",
+        dependencyCount: 8,
+        dependenciesNeedInfo: 2,
         contributorIds: ["anika-patel", "sarah-chen"],
         findings: [
           {
@@ -449,6 +593,12 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         id: "process",
         label: "Process",
         description: "Runbooks, workflows, change management, escalation.",
+        summary:
+          "Cutover runbook in place and approval cadence is weekly. Cross-team handoffs around middleware cutover still mostly happen in Slack — gap for AI Interview to fill.",
+        aiPrompt:
+          "Where do approval handoffs happen out-of-system today?",
+        dependencyCount: 4,
+        dependenciesNeedInfo: 1,
         contributorIds: ["david-park", "sarah-chen"],
         findings: [
           {
@@ -486,28 +636,88 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
       {
         id: "people",
         label: "People",
-        description: "Roles, on-call coverage, training, vendor relationships.",
-        contributorIds: ["sarah-chen", "lee-watanabe"],
+        description:
+          "Key stakeholders, their stance on modernization, cloud skill level, and the systems they own.",
+        summary:
+          "System ownership identified for primary platforms. Skill gaps in cloud and DevOps partially assessed. Organizational change readiness and stakeholder influence mapping still needed.",
+        aiPrompt:
+          "Who owns the legacy system? Do you have cloud expertise in-house?",
+        contributorIds: ["sarah-chen", "anika-patel"],
         findings: [
           {
-            id: "people-1",
-            title: "On-call rotation: 6 engineers, weekly handoff",
-            status: "confirmed",
+            id: "people-sarah-chen",
+            title: "Sarah Chen",
+            stakeholderRole: "VP Data Engineering",
+            stakeholderDepartment: "Engineering",
+            stakeholderSkill: "Intermediate",
+            stakeholderStance: "Champion",
+            ownedSystems: ["SAP ERP", "Custom .NET APIs"],
+            status: "open",
             aiSurfaced: false,
             description:
-              "Confirmed coverage spans both source and target environments.",
+              "Primary sponsor for modernization. Has Azure fundamentals certification. Key decision maker for technical direction.",
             contributorIds: ["sarah-chen"],
-            updatedRelative: "2d ago",
+            updatedRelative: "1d ago",
           },
           {
-            id: "people-2",
-            title: "External vendor support contract expires 2026-08-01",
+            id: "people-james-rodriguez",
+            title: "James Rodriguez",
+            stakeholderRole: "DBA Lead",
+            stakeholderDepartment: "IT Operations",
+            stakeholderSkill: "Basic",
+            stakeholderStance: "Cautious",
+            ownedSystems: ["Oracle Database", "SQL Server"],
             status: "open",
             aiSurfaced: true,
             description:
-              "Vendor renewal not yet kicked off. Confirm if needed for the cutover window.",
-            contributorIds: [],
-            updatedRelative: "6h ago",
+              "Owns the legacy database fleet. Needs upskilling on cloud-native data services before cutover. Concerned about downtime risk.",
+            contributorIds: ["james-rodriguez"],
+            updatedRelative: "2h ago",
+          },
+          {
+            id: "people-david-park",
+            title: "David Park",
+            stakeholderRole: "Cloud Architecture Lead",
+            stakeholderDepartment: "Engineering",
+            stakeholderSkill: "Advanced",
+            stakeholderStance: "Champion",
+            ownedSystems: ["AWS", "Azure"],
+            status: "open",
+            aiSurfaced: false,
+            description:
+              "Drives cloud strategy across adjacent outcomes. Already approved the equivalent migration coordinator pattern.",
+            contributorIds: ["david-park"],
+            updatedRelative: "4h ago",
+          },
+          {
+            id: "people-maria-thompson",
+            title: "Maria Thompson",
+            stakeholderRole: "Security Engineer",
+            stakeholderDepartment: "Security",
+            stakeholderSkill: "Intermediate",
+            stakeholderStance: "Cautious",
+            ownedSystems: ["Identity controls", "KMS"],
+            status: "open",
+            aiSurfaced: true,
+            description:
+              "Raised SOC 2 / encryption-at-rest gaps in Governance. Needs to be looped into the masking strategy decision.",
+            contributorIds: ["maria-thompson"],
+            updatedRelative: "30m ago",
+          },
+          {
+            id: "people-anika-patel",
+            title: "Anika Patel",
+            stakeholderRole: "Senior Data Engineer",
+            stakeholderDepartment: "Data",
+            stakeholderSkill: "Basic",
+            stakeholderStance: "Resistant",
+            ownedSystems: ["HR + Procurement schemas"],
+            status: "open",
+            aiSurfaced: true,
+            description:
+              "Skeptical of timeline; flagged schema drift unresolved. Needs a clearer answer on partner support before getting on board.",
+            contributorIds: ["anika-patel"],
+            updatedRelative: "1h ago",
           },
         ],
       },
@@ -515,6 +725,12 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         id: "governance",
         label: "Governance",
         description: "Compliance, audit, encryption, retention, controls.",
+        summary:
+          "SOC 2 Type II baseline documented; encryption at rest enforced on 31/47 databases. Data residency and customer-managed key strategy still open.",
+        aiPrompt:
+          "Where does stated policy diverge from actual enforcement today?",
+        dependencyCount: 6,
+        dependenciesNeedInfo: 2,
         contributorIds: ["maria-thompson", "sarah-chen"],
         findings: [
           {

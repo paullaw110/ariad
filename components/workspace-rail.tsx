@@ -12,6 +12,7 @@ import {
   Milestone,
   Plug,
   TestTube,
+  TrendingUp,
   Workflow,
   Zap,
 } from "lucide-react";
@@ -83,15 +84,20 @@ function buildChapters(outcomeId: string): RailChapter[] {
           href: `${base}/discovery`,
           icon: Layers,
           children: [
+            {
+              id: "discovery.connectors",
+              label: "Sources",
+              href: `${base}/discovery/connectors`,
+            },
             ...DISCOVERY_DIMENSIONS.map((d) => ({
               id: `discovery.${d.id}`,
               label: d.label,
               href: `${base}/discovery/${d.id}`,
             })),
             {
-              id: "discovery.connectors",
-              label: "Connectors",
-              href: `${base}/discovery/connectors`,
+              id: "discovery.gap",
+              label: "Gap analysis",
+              href: `${base}/discovery/gap`,
             },
           ],
         },
@@ -282,7 +288,12 @@ function RailItemRow({
         <div className="ml-7 mt-1 flex flex-col border-l border-sidebar-border/60 pl-2">
           {item.children!.map((c) => {
             const subActive = activeItemId === c.id;
-            const isConnectors = c.id === "discovery.connectors";
+            const ChildIcon =
+              c.id === "discovery.connectors"
+                ? Plug
+                : c.id === "discovery.gap"
+                ? TrendingUp
+                : null;
             return (
               <Link
                 key={c.id}
@@ -295,7 +306,7 @@ function RailItemRow({
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                {isConnectors ? <Plug className="size-3 shrink-0" /> : null}
+                {ChildIcon ? <ChildIcon className="size-3 shrink-0" /> : null}
                 <span className="flex-1 truncate">{c.label}</span>
                 <RailStatus
                   outcomeId={extractOutcomeId(c.href)}
