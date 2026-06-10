@@ -13,10 +13,18 @@ import {
  */
 export function getSectionStatus(
   outcomeId: string,
-  sectionId: string
+  sectionId: string,
+  /** Optional client-side override of phasesApproved. When greater than the
+   *  server value, it wins. Used by client components that read live sign-off
+   *  state from the feedback-threads store. */
+  phasesApprovedOverride?: number
 ): SectionStatus {
   const outcome = getOutcome(outcomeId);
-  const phasesApproved = outcome?.phasesApproved ?? 0;
+  const serverValue = outcome?.phasesApproved ?? 0;
+  const phasesApproved = Math.max(
+    serverValue,
+    phasesApprovedOverride ?? 0
+  );
   const discovery = getDiscovery(outcomeId);
 
   // Read-only / configuration surfaces are always ready.

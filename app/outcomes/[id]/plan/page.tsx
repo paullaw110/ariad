@@ -13,12 +13,12 @@ import {
   Workflow,
 } from "lucide-react";
 
-import { ApprovalCard } from "@/components/approval-card";
+import { LiveApprovalCard } from "@/components/live-approval-card";
+import { PageHeader } from "@/components/page-header";
 import { getCollaboration } from "@/lib/collaboration";
 import { getDiscovery } from "@/lib/discovery";
 import { getGap } from "@/lib/gap";
 import { getOutcome, isApproved } from "@/lib/outcomes";
-import { getSectionStatus } from "@/lib/outcome-status";
 import {
   getAutomatePlan,
   getOrchestratePlan,
@@ -56,7 +56,6 @@ export default async function PlanPage({
   const outcome = getOutcome(id);
   if (!outcome) notFound();
 
-  const status = getSectionStatus(id, "plan");
   const discovery = getDiscovery(id);
   const gap = getGap(id);
   const orchestrate = getOrchestratePlan(id);
@@ -96,18 +95,13 @@ export default async function PlanPage({
       </aside>
 
       <article className="flex min-w-0 flex-1 flex-col gap-8">
-        <ApprovalCard
-          status={status}
-          sectionLabel="Transformation Plan"
-        />
+        <LiveApprovalCard outcomeId={id} phaseId="plan" />
 
-        <header className="flex flex-col gap-4">
-          <h1 className="text-3xl font-bold tracking-tight">
-            Transformation Plan
-          </h1>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Consolidated plan compiled from Discovery, Gap, Orchestrate, Automate, and Testing. Phased modernization prioritizing critical services first; migrates incrementally while maintaining business continuity.
-          </p>
+        <div className="flex flex-col gap-4">
+          <PageHeader
+            title="Transformation Plan"
+            description="Consolidated plan compiled from Discovery, Gap, Orchestrate, Automate, and Testing. Phased modernization prioritizing critical services first; migrates incrementally while maintaining business continuity."
+          />
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
             <Stat label="One-time cost" value={`$${formatThousands(orchestrate?.phases.reduce((s, p) => s + p.oneTimeCostUSD, 0) ?? 0)}`} />
@@ -116,7 +110,7 @@ export default async function PlanPage({
             <Stat label="Phases" value={`${orchestrate?.phases.length ?? 0}`} />
             <Stat label="Personnel" value={`${totalPersonnel.size} roles`} />
           </div>
-        </header>
+        </div>
 
         <Section id="summary" Icon={Target} title="Executive Summary">
           <p className="text-sm leading-relaxed">

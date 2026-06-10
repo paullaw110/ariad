@@ -2,17 +2,38 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Send, Sparkles } from "lucide-react";
+import { Bot, Send, Sparkles, Wand2 } from "lucide-react";
 
 import type { CopilotFindingItem } from "@/lib/copilot-findings";
 import {
   answerReply,
+  dimensionCompletionLine,
   freeformReply,
   getAriadChatSeed,
   type AriadQuestion,
 } from "@/lib/ariad-chat";
+import type { ChatActionCard } from "@/lib/ariad-chat-store";
 import { useAriadThread } from "@/lib/ariad-chat-store";
+import {
+  dimensionCoverage,
+  useDiscoveryState,
+} from "@/lib/discovery-state";
+import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
+
+const DISCOVERY_DIMS: DimensionId[] = [
+  "technology",
+  "data",
+  "process",
+  "people",
+  "governance",
+];
+
+function dimFromSection(section: string): DimensionId | null {
+  if (!section.startsWith("discovery.")) return null;
+  const dim = section.split(".")[1] as DimensionId;
+  return DISCOVERY_DIMS.includes(dim) ? dim : null;
+}
 
 export function AriadChat({
   outcomeId,
@@ -23,14 +44,23 @@ export function AriadChat({
   section: string;
   aiFindings: CopilotFindingItem[];
 }) {
+  const discovery = useDiscoveryState();
+  const dim = dimFromSection(section);
+  // Live in-session confidence for this dimension — moves as answers land.
+  const liveConfidence = dim ? dimensionCoverage(dim, discovery) : null;
   const seed = useMemo(
-    () => getAriadChatSeed(section, { outcomeId }),
-    [section, outcomeId]
+    () => getAriadChatSeed(section, { outcomeId, liveConfidence }),
+    [section, outcomeId, liveConfidence]
   );
-  const { messages, appendUser, appendAriad } = useAriadThread(
-    outcomeId,
-    section
-  );
+  const {
+    messages,
+    isInterviewStarted,
+    appendUser,
+    appendAriad,
+    appendSystem,
+    hasEvent,
+    startInterview,
+  } = useAriadThread(outcomeId, section);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   /** Question IDs the user has already answered (chip-clicked) in this
@@ -46,9 +76,52 @@ export function AriadChat({
     });
   }, [messages.length, pending]);
 
-  const remainingQuestions = seed.questions.filter(
-    (q) => !answeredIds.has(q.id)
-  );
+  // Questions can be gated: dims show a "Start interview" card and only
+  // surface chip-led questions once the user opts in.
+  const questionsUnlocked = !seed.gateQuestionsOnStart || isInterviewStarted;
+  const totalQuestions = seed.questions.length;
+  const answeredCount = seed.questions.filter((q) =>
+    answeredIds.has(q.id)
+  ).length;
+  // Sequential interview: surface only the next unanswered question.
+  const remainingQuestions = questionsUnlocked
+    ? seed.questions.filter((q) => !answeredIds.has(q.id))
+    : [];
+  const activeQuestion = remainingQuestions[0] ?? null;
+  const isComplete =
+    questionsUnlocked && totalQuestions > 0 && remainingQuestions.length === 0;
+
+  // When the interview finishes, post a one-time conversational wrap-up plus a
+  // muted telemetry line. Deduped by eventId so re-renders don't repeat it.
+  const completionLine = dimensionCompletionLine(section, liveConfidence);
+  useEffect(() => {
+    if (!isComplete || !completionLine) return;
+    const eid = `${outcomeId}::${section}::interview-complete`;
+    if (hasEvent(eid)) return;
+    appendAriad(completionLine, { eventId: eid });
+    if (dim) {
+      appendSystem(
+        `${capitalize(dim)} confidence raised to ${liveConfidence ?? "—"}%`,
+        { eventId: `${eid}::sys` }
+      );
+    }
+  }, [
+    isComplete,
+    completionLine,
+    outcomeId,
+    section,
+    dim,
+    liveConfidence,
+    hasEvent,
+    appendAriad,
+    appendSystem,
+  ]);
+
+  function handleStartCard(card: ChatActionCard) {
+    if (card.kind === "start-interview") {
+      startInterview();
+    }
+  }
 
   function sendFreeform(text: string) {
     const trimmed = text.trim();
@@ -69,6 +142,16 @@ export function AriadChat({
       next.add(q.id);
       return next;
     });
+    // Persist into discovery state so dimensionCoverage() — and the on-page
+    // confidence meter — move as the interview progresses.
+    if (dim) {
+      discovery.saveInterviewAnswer(q.id, answer);
+    }
+    // On the final question of a dimension interview, skip the per-answer ack —
+    // the completion wrap-up serves as the acknowledgement instead. Non-dimension
+    // prompts (no completion line) still get a normal ack.
+    const wasLast = remainingQuestions.length <= 1 && completionLine != null;
+    if (wasLast) return;
     setPending(true);
     window.setTimeout(() => {
       appendAriad(answerReply(section));
@@ -83,6 +166,14 @@ export function AriadChat({
           {/* Opening Ariad message: intro + flagged findings */}
           <AriadBubble>
             <p className="text-xs leading-snug">{seed.intro}</p>
+            {seed.startCard && !isInterviewStarted ? (
+              <div className="mt-2">
+                <ChatActionCardView
+                  card={seed.startCard}
+                  onActivate={handleStartCard}
+                />
+              </div>
+            ) : null}
             {aiFindings.length > 0 ? (
               <div className="mt-2 flex flex-col gap-1.5">
                 <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-foreground/80">
@@ -129,40 +220,58 @@ export function AriadChat({
             ) : null}
           </AriadBubble>
 
-          {/* AI-led interview questions, one bubble each, with answer chips */}
-          {remainingQuestions.map((q) => (
-            <AriadBubble key={q.id}>
-              <p className="text-xs leading-snug">{q.q}</p>
+          {/* Conversation history */}
+          {messages.map((m) => {
+            if (m.role === "user") {
+              return <UserBubble key={m.id}>{m.text}</UserBubble>;
+            }
+            if (m.role === "system") {
+              return <SystemLine key={m.id}>{m.text}</SystemLine>;
+            }
+            return (
+              <AriadBubble key={m.id}>
+                <p className="text-xs leading-snug">{m.text}</p>
+                {m.card ? (
+                  <div className="mt-2">
+                    <ChatActionCardView
+                      card={m.card}
+                      onActivate={handleStartCard}
+                    />
+                  </div>
+                ) : null}
+              </AriadBubble>
+            );
+          })}
+
+          {pending ? (
+            <AriadBubble>
+              <p className="text-xs italic text-muted-foreground">Drafting…</p>
+            </AriadBubble>
+          ) : null}
+
+          {/* Active interview question — one at a time, with progress. Hidden
+              while Ariad is acknowledging the previous answer. */}
+          {activeQuestion && !pending ? (
+            <AriadBubble>
+              {totalQuestions > 1 ? (
+                <InterviewProgress
+                  answered={answeredCount}
+                  total={totalQuestions}
+                />
+              ) : null}
+              <p className="text-xs leading-snug">{activeQuestion.q}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {q.answers.map((a) => (
+                {activeQuestion.answers.map((a) => (
                   <button
                     key={a}
                     type="button"
-                    onClick={() => answerQuestion(q, a)}
-                    disabled={pending}
-                    className="rounded-full border border-primary/30 bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-primary hover:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => answerQuestion(activeQuestion, a)}
+                    className="rounded-full border border-primary/30 bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:bg-primary hover:text-primary-foreground"
                   >
                     {a}
                   </button>
                 ))}
               </div>
-            </AriadBubble>
-          ))}
-
-          {/* Conversation history */}
-          {messages.map((m) =>
-            m.role === "user" ? (
-              <UserBubble key={m.id}>{m.text}</UserBubble>
-            ) : (
-              <AriadBubble key={m.id}>
-                <p className="text-xs leading-snug">{m.text}</p>
-              </AriadBubble>
-            )
-          )}
-
-          {pending ? (
-            <AriadBubble>
-              <p className="text-xs italic text-muted-foreground">Drafting…</p>
             </AriadBubble>
           ) : null}
         </div>
@@ -201,6 +310,35 @@ export function AriadChat({
   );
 }
 
+function capitalize(s: string) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Thin "Question N of M" header + progress bar shown above the active
+ *  interview question. */
+function InterviewProgress({
+  answered,
+  total,
+}: {
+  answered: number;
+  total: number;
+}) {
+  const pct = total === 0 ? 0 : Math.round((answered / total) * 100);
+  return (
+    <div className="mb-1.5 flex flex-col gap-1">
+      <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground/80">
+        Question {Math.min(answered + 1, total)} of {total}
+      </span>
+      <div className="h-1 w-full overflow-hidden rounded-full bg-primary/15">
+        <div
+          className="h-full rounded-full bg-primary transition-all"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function AriadBubble({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-start gap-1.5">
@@ -224,6 +362,58 @@ function UserBubble({ children }: { children: React.ReactNode }) {
       >
         {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Subtle muted action-log line — used for confirmations from the event bridge
+ * (connector synced, CR confirmed, interview answer logged). No avatar, no
+ * bubble background, just a centered hairline so it reads as system telemetry
+ * rather than conversation.
+ */
+function SystemLine({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-center px-2 py-0.5">
+      <span className="text-[10px] leading-snug text-muted-foreground/80">
+        {children}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Action card embedded inside an Ariad bubble (e.g. "Get a guided walkthrough
+ * with AI Interview"). The primary CTA fires the parent's onActivate; what
+ * it actually does is decided by the card.kind.
+ */
+function ChatActionCardView({
+  card,
+  onActivate,
+}: {
+  card: ChatActionCard;
+  onActivate: (card: ChatActionCard) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-primary/30 bg-background/60 p-2.5">
+      <div className="flex items-start gap-2">
+        <Wand2 className="mt-0.5 size-3.5 shrink-0 text-primary" />
+        <div className="flex flex-col">
+          <span className="text-xs font-semibold leading-tight">
+            {card.title}
+          </span>
+          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+            {card.body}
+          </p>
+        </div>
+      </div>
+      <button
+        type="button"
+        onClick={() => onActivate(card)}
+        className="self-start rounded-md bg-primary px-3 py-1 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+      >
+        {card.ctaLabel}
+      </button>
     </div>
   );
 }

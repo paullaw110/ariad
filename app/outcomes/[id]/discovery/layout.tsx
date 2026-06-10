@@ -1,31 +1,11 @@
-import { notFound } from "next/navigation";
-
-import { DiscoveryShell } from "@/components/discovery-shell";
-import { getConnectors } from "@/lib/connectors";
-import { CR_FINDINGS } from "@/lib/cr-findings";
-import { getDiscovery } from "@/lib/discovery";
-import { getOutcome } from "@/lib/outcomes";
-
-export default async function DiscoveryLayout({
-  params,
+// The DiscoveryStateProvider is now mounted on the outcome layout so that
+// downstream phases (orchestrate, automate, etc.) can read in-session
+// confirmations to drive the live approval card. This file is kept to make the
+// nested route structure explicit.
+export default function DiscoveryLayout({
   children,
 }: {
-  params: Promise<{ id: string }>;
   children: React.ReactNode;
 }) {
-  const { id } = await params;
-  if (!getOutcome(id)) notFound();
-
-  const connectors = getConnectors(id);
-  const discovery = getDiscovery(id);
-
-  return (
-    <DiscoveryShell
-      initialConnectors={connectors}
-      initialDimensions={discovery?.dimensions ?? []}
-      initialCrFindings={CR_FINDINGS}
-    >
-      {children}
-    </DiscoveryShell>
-  );
+  return <>{children}</>;
 }

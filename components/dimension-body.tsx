@@ -1,30 +1,28 @@
 "use client";
 
-import { Gauge, Lightbulb } from "lucide-react";
+import { Lightbulb } from "lucide-react";
 
 import { AriadCorrectionLog } from "@/components/ariad-correction-log";
+import { DimensionConfidenceCard } from "@/components/dimension-confidence-card";
 import { DimensionDetailsClient } from "@/components/dimension-details-client";
 import { DimensionEmptyState } from "@/components/dimension-empty-state";
+import { confidenceFromPercent } from "@/components/confidence-meter";
 import type { Stakeholder } from "@/lib/collaboration";
+import { useDiscoveryChatBridge } from "@/lib/discovery-chat-bridge";
 import type { DiscoveryDimension } from "@/lib/discovery";
 import { useDiscoveryState } from "@/lib/discovery-state";
-import { cn } from "@/lib/utils";
 
-/**
- * Reactive wrapper: decides between the empty-state input cards and the
- * populated Loveable layout based on the combined seed + in-session
- * discovered findings. When the user completes any flow on the empty state
- * (Connect & scan, Confirm CR rows, Answer interview), findings appear in
- * `state.discoveredFindings` and this component transitions automatically.
- */
 export function DimensionBody({
+  outcomeId,
   dimension,
   stakeholders,
 }: {
+  outcomeId: string;
   dimension: DiscoveryDimension;
   stakeholders: Stakeholder[];
 }) {
   const state = useDiscoveryState();
+  useDiscoveryChatBridge(outcomeId, dimension.id, dimension.label);
   const discovered = state.discoveredFindings.get(dimension.id) ?? [];
   const merged = [...dimension.findings, ...discovered];
 
@@ -36,52 +34,21 @@ export function DimensionBody({
 
   return (
     <>
-      {/* Confidence + AI hint — only useful once something is populated. */}
       {!isEmpty ? (
-        <section className="flex flex-col gap-3 rounded-xl border border-card-border bg-card p-4 md:flex-row md:items-center md:gap-6">
-          <div className="flex min-w-0 flex-1 items-center gap-4">
-            <Gauge className="size-5 shrink-0 text-warning" />
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="text-sm font-semibold">
-                {dimension.label} Confidence
-              </span>
-              <div className="flex items-center gap-3">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                  <div
-                    className={cn(
-                      "h-full transition-[width] duration-500",
-                      completion >= 70
-                        ? "bg-success"
-                        : completion >= 40
-                        ? "bg-warning"
-                        : "bg-destructive"
-                    )}
-                    style={{ width: `${completion}%` }}
-                  />
-                </div>
-                <span className="font-mono text-sm font-semibold tabular-nums text-warning">
-                  {completion}%
-                </span>
-              </div>
-            </div>
-          </div>
-          {dimension.aiPrompt ? (
-            <div className="flex items-start gap-2 border-t border-border pt-3 md:max-w-sm md:border-l md:border-t-0 md:pl-6 md:pt-0">
-              <Lightbulb className="mt-0.5 size-4 shrink-0 text-primary" />
-              <p className="text-xs italic leading-relaxed text-muted-foreground">
-                {dimension.aiPrompt}
-              </p>
-            </div>
-          ) : null}
-        </section>
+        <DimensionConfidenceCard
+          dimensionLabel={dimension.label}
+          level={confidenceFromPercent(completion)}
+          summary={dimension.summary}
+        />
       ) : null}
 
-      {dimension.summary && !isEmpty ? (
-        <section className="rounded-xl border border-card-border bg-card p-4">
-          <p className="text-sm leading-relaxed text-foreground/90">
-            {dimension.summary}
+      {dimension.aiPrompt && !isEmpty ? (
+        <div className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.04] px-3 py-2">
+          <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-primary" />
+          <p className="text-xs italic leading-relaxed text-muted-foreground">
+            {dimension.aiPrompt}
           </p>
-        </section>
+        </div>
       ) : null}
 
       {isEmpty ? (
@@ -93,17 +60,20 @@ export function DimensionBody({
         <>
           <AriadCorrectionLog dimensionId={dimension.id} />
           <DimensionDetailsClient
+            outcomeId={outcomeId}
             findings={merged}
             stakeholders={stakeholders}
             dependencyCount={dimension.dependencyCount ?? 0}
             dependenciesNeedInfo={dimension.dependenciesNeedInfo ?? 0}
-          />
-          {/* Keep partially-complete inputs accessible below the populated
-              layout. Returns null when nothing's left to do. */}
-          <DimensionEmptyState
+            dependencies={dimension.dependencies ?? []}
+            dataFlows={dimension.dataFlows ?? []}
+            skillGaps={dimension.skillGaps ?? []}
+            governanceGaps={dimension.governanceGaps ?? []}
+            complianceFrameworks={dimension.complianceFrameworks ?? []}
+            approvalGates={dimension.approvalGates ?? []}
+            auditFindings={dimension.auditFindings ?? []}
             dimensionId={dimension.id}
             dimensionLabel={dimension.label}
-            variant="more"
           />
         </>
       )}

@@ -1,5 +1,16 @@
 import { PHASE_COUNT, phaseProgressPercent, outcomeLifecycle, type OutcomeLifecycle } from "./phases";
 
+/** Workspace step or section a feedback item can target — phases plus sub-sections. */
+export type StudioStepId =
+  | "overview"
+  | "discovery"
+  | "gap"
+  | "orchestrate"
+  | "automate"
+  | "testing"
+  | "plan"
+  | "transformation";
+
 export type OutcomePriority = "critical" | "high" | "medium" | "low";
 
 export interface OutcomeKeyMetric {

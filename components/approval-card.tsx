@@ -89,22 +89,7 @@ export function ApprovalCard({
   }
 
   if (status.state === "awaiting_upstream") {
-    return (
-      <div className="flex items-start gap-3 rounded-xl border border-card-border bg-card p-4">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <Lock className="size-4" />
-        </div>
-        <div className="flex flex-1 flex-col gap-1">
-          <p className="text-sm font-semibold">
-            {sectionLabel} is waiting on upstream approval
-          </p>
-          <p className="text-xs text-muted-foreground">
-            This is a draft preview. Recommendations regenerate once Discovery
-            is approved.
-          </p>
-        </div>
-      </div>
-    );
+    return null;
   }
 
   return null;

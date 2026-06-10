@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
-  Bot,
   Check,
   ChevronUp,
   Clipboard,
@@ -12,13 +11,13 @@ import {
   GitBranch,
   Loader2,
   Plug,
-  Send,
   Server,
   ShieldCheck,
   Workflow,
   X,
 } from "lucide-react";
 
+import { AddConnectorPicker } from "@/components/add-connector-picker";
 import { EntraIdConnectModal } from "@/components/entra-id-connect-modal";
 import type {
   Connector,
@@ -28,10 +27,8 @@ import { CATEGORY_LABEL } from "@/lib/connectors";
 import type { CRFinding } from "@/lib/cr-findings";
 import {
   crFindingToDiscoveryFinding,
-  interviewQuestionsFor,
   scanFindingsFor,
 } from "@/lib/dimension-flow-data";
-import type { DiscoveryFinding } from "@/lib/discovery";
 import { VENDOR_MAP, useDiscoveryState } from "@/lib/discovery-state";
 import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
@@ -68,13 +65,15 @@ export function DimensionEmptyState({
 }) {
   const state = useDiscoveryState();
 
-  const vendors = VENDOR_MAP[dimensionId] ?? [];
-  const dimConnectors = vendors
+  // Recommended vendors + any ad-hoc connectors the user attached for this dim.
+  const recommended = VENDOR_MAP[dimensionId] ?? [];
+  const adHoc = state.adHocSources.get(dimensionId) ?? [];
+  const allVendors = Array.from(new Set([...recommended, ...adHoc]));
+  const dimConnectors = allVendors
     .map((v) => state.connectors.find((c) => c.vendor === v))
     .filter((c): c is Connector => Boolean(c));
 
   const crForDim = state.crFindings.filter((c) => c.dimension === dimensionId);
-  const interviewQuestions = interviewQuestionsFor(dimensionId);
 
   // Per-input "remaining" counts so we know which cards still have work, and
   // whether the whole panel should render at all (when "more" variant).
@@ -86,13 +85,8 @@ export function DimensionEmptyState({
       !state.crConfirmation.has(i.id) ||
       state.crConfirmation.get(i.id) === "pending"
   );
-  const unansweredInterview = interviewQuestions.filter(
-    (q) => !state.interviewAnswers.has(q.id)
-  );
   const hasAnyRemaining =
-    unsyncedConnectors.length > 0 ||
-    unresolvedCr.length > 0 ||
-    unansweredInterview.length > 0;
+    unsyncedConnectors.length > 0 || unresolvedCr.length > 0;
 
   // In the "more" variant, suppress the whole panel when nothing's left to do.
   if (variant === "more" && !hasAnyRemaining) return null;
@@ -101,8 +95,6 @@ export function DimensionEmptyState({
   const showConnectorCard = (c: Connector) =>
     variant === "initial" || c.status !== "synced";
   const showCrCard = variant === "initial" || unresolvedCr.length > 0;
-  const showInterviewCard =
-    variant === "initial" || unansweredInterview.length > 0;
 
   return (
     <section
@@ -115,20 +107,25 @@ export function DimensionEmptyState({
           : "border-card-border"
       )}
     >
-      <header className="flex flex-col gap-1">
-        <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-          {variant === "initial" ? "Awaiting input" : "More to baseline"}
-        </span>
-        <h2 className="text-base font-semibold">
-          {variant === "initial"
-            ? `${dimensionLabel} hasn't been baselined yet`
-            : `Keep going on ${dimensionLabel}`}
-        </h2>
-        <p className="text-xs text-muted-foreground">
-          {variant === "initial"
-            ? "Pick the cheapest path to start — you can always come back to the others. Findings appear here as inputs flow in."
-            : "Optional next steps to raise confidence. Findings appear above as you complete each."}
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            {variant === "initial" ? "Awaiting input" : "More to baseline"}
+          </span>
+          <h2 className="text-base font-semibold">
+            {variant === "initial"
+              ? `${dimensionLabel} hasn't been baselined yet`
+              : `Keep going on ${dimensionLabel}`}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {variant === "initial"
+              ? "Pick a source below, or use Get a guided walkthrough in the Ariad chat to fill this in conversationally."
+              : "Optional next steps to raise confidence. Findings appear above as you complete each."}
+          </p>
+        </div>
+        {variant === "initial" ? (
+          <AddConnectorPicker dimensionId={dimensionId} />
+        ) : null}
       </header>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -145,14 +142,6 @@ export function DimensionEmptyState({
             dimensionId={dimensionId}
             dimensionLabel={dimensionLabel}
             items={crForDim}
-          />
-        ) : null}
-
-        {interviewQuestions.length > 0 && showInterviewCard ? (
-          <InterviewCard
-            dimensionId={dimensionId}
-            dimensionLabel={dimensionLabel}
-            questions={interviewQuestions}
           />
         ) : null}
       </div>
@@ -324,24 +313,18 @@ function CustomerRelationsCard({
   const remaining = total - confirmed - rejected;
   const isDone = remaining === 0;
 
-  // When the user resolves the last row, promote the confirmed ones to
-  // discovered findings so the dim transitions out of the empty state.
-  useEffect(() => {
-    if (!isDone || total === 0) return;
-    if (confirmed === 0) return;
-    const findings = items
-      .filter((i) => state.crConfirmation.get(i.id) === "confirmed")
-      .map(crFindingToDiscoveryFinding);
-    if (findings.length > 0) {
-      state.appendDiscoveredFindings(dimensionId, findings);
-    }
-    // appendDiscoveredFindings is stable + de-duped by id, so this can fire
-    // again without harm when the user changes their mind.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDone, confirmed, total]);
-
+  // Promote a confirmed CR row to a discovered finding immediately on click.
+  // We can't lean on a post-render useEffect — when the last row is resolved
+  // the "more" empty-state filters the CR card out of the DOM before the
+  // effect can run, so the append would be missed.
   function handleConfirm(id: string) {
     state.setCrFindingState(id, "confirmed");
+    const cr = items.find((i) => i.id === id);
+    if (cr) {
+      state.appendDiscoveredFindings(dimensionId, [
+        crFindingToDiscoveryFinding(cr),
+      ]);
+    }
   }
   function handleReject(id: string) {
     state.setCrFindingState(id, "rejected");
@@ -472,7 +455,7 @@ function CrReviewList({
                     ) : (
                       <X className="size-2.5" />
                     )}
-                    {isConfirmed ? "Confirmed" : "Rejected"}
+                    {isConfirmed ? "Approved" : "Rejected"}
                   </span>
                 </div>
               )}
@@ -480,184 +463,6 @@ function CrReviewList({
           );
         })}
       </ul>
-    </div>
-  );
-}
-
-/* ─── AI Interview inline Q&A ────────────────────────────────────────────── */
-
-function InterviewCard({
-  dimensionId,
-  dimensionLabel,
-  questions,
-}: {
-  dimensionId: DimensionId;
-  dimensionLabel: string;
-  questions: Array<{ id: string; topic: string; prompt: string }>;
-}) {
-  const state = useDiscoveryState();
-  const [expanded, setExpanded] = useState(false);
-  const total = questions.length;
-  const answered = questions.filter((q) =>
-    state.interviewAnswers.has(q.id)
-  ).length;
-  const remaining = total - answered;
-  const isDone = remaining === 0;
-
-  return (
-    <InputCard
-      icon={<Bot className="size-5" />}
-      eyebrow="Conversational"
-      title="AI Interview"
-      description={`Answer ${total} ${
-        total === 1 ? "question" : "questions"
-      } about ${dimensionLabel.toLowerCase()} the connectors can't reach.`}
-      status={isDone ? "ready" : "idle"}
-      statusLabel={
-        isDone
-          ? "Complete"
-          : `${remaining} ${remaining === 1 ? "question" : "questions"} left`
-      }
-      action={
-        isDone ? null : !expanded ? (
-          <button
-            type="button"
-            onClick={() => setExpanded(true)}
-            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/15"
-          >
-            <Bot className="size-3.5" />
-            Start interview
-          </button>
-        ) : (
-          <InterviewFlow
-            dimensionId={dimensionId}
-            dimensionLabel={dimensionLabel}
-            questions={questions}
-            onCollapse={() => setExpanded(false)}
-          />
-        )
-      }
-    />
-  );
-}
-
-function InterviewFlow({
-  dimensionId,
-  dimensionLabel,
-  questions,
-  onCollapse,
-}: {
-  dimensionId: DimensionId;
-  dimensionLabel: string;
-  questions: Array<{ id: string; topic: string; prompt: string }>;
-  onCollapse: () => void;
-}) {
-  const state = useDiscoveryState();
-  const [activeIdx, setActiveIdx] = useState(() => {
-    // Start at the first unanswered question.
-    const firstUnanswered = questions.findIndex(
-      (q) => !state.interviewAnswers.has(q.id)
-    );
-    return firstUnanswered >= 0 ? firstUnanswered : 0;
-  });
-  const [draft, setDraft] = useState("");
-  const active = questions[activeIdx];
-
-  function submit() {
-    if (!draft.trim() || !active) return;
-    state.saveInterviewAnswer(active.id, draft);
-
-    // Append a finding for the answered question.
-    const finding: DiscoveryFinding = {
-      id: `interview-${dimensionId}-${active.id}`,
-      title: active.topic,
-      status: "open",
-      aiSurfaced: false,
-      origin: "human",
-      description: draft.trim(),
-      contributorIds: [],
-      updatedRelative: "just now",
-      category: `${dimensionLabel} · interview answer`,
-    };
-    state.appendDiscoveredFindings(dimensionId, [finding]);
-
-    setDraft("");
-    if (activeIdx < questions.length - 1) {
-      setActiveIdx((i) => i + 1);
-    }
-  }
-
-  if (!active) {
-    return (
-      <p className="text-xs text-success">
-        All questions answered for this dimension.
-      </p>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-3 rounded-md border border-primary/30 bg-primary/[0.04] p-3">
-      <header className="flex items-center justify-between text-[10px] uppercase tracking-wide text-muted-foreground">
-        <span>
-          Question {activeIdx + 1} of {questions.length} · {active.topic}
-        </span>
-        <button
-          type="button"
-          onClick={onCollapse}
-          aria-label="Collapse interview"
-          className="rounded-md p-0.5 transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <ChevronUp className="size-3.5" />
-        </button>
-      </header>
-      <p className="flex items-start gap-2 text-sm text-foreground">
-        <Bot className="mt-0.5 size-4 shrink-0 text-primary" />
-        <span>{active.prompt}</span>
-      </p>
-      <textarea
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        placeholder="Type your answer… (Cmd+Enter to submit)"
-        rows={3}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        className="w-full resize-none rounded-md border border-input bg-card/40 px-2 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      />
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1">
-          {questions.map((q, i) => (
-            <span
-              key={q.id}
-              className={cn(
-                "size-2 rounded-full transition-colors",
-                i === activeIdx
-                  ? "bg-primary"
-                  : state.interviewAnswers.has(q.id)
-                  ? "bg-success/60"
-                  : "bg-muted-foreground/30"
-              )}
-              aria-label={
-                state.interviewAnswers.has(q.id)
-                  ? `Question ${i + 1} answered`
-                  : `Question ${i + 1} pending`
-              }
-            />
-          ))}
-        </div>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!draft.trim()}
-          className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2 text-[11px] font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Send className="size-3" />
-          {activeIdx < questions.length - 1 ? "Submit & next" : "Submit"}
-        </button>
-      </div>
     </div>
   );
 }

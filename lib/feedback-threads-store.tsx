@@ -11,6 +11,7 @@ import {
 
 import type { ApprovalState } from "./approval";
 import type { FeedbackItem, FeedbackImpact, Role } from "./collaboration";
+import { getPhaseIndex, type PhaseId } from "./phases";
 import type { ThreadMessage } from "@/components/feedback-thread";
 
 export type ThreadAnchor =
@@ -58,6 +59,15 @@ interface ToastShape {
   body: string;
 }
 
+export type FeedbackDecisionState = "accepted" | "rejected";
+
+export interface FeedbackDecision {
+  state: FeedbackDecisionState;
+  by: string;
+  /** Display string for the row footer — "just now" today, can grow into real timestamps. */
+  atRelative: string;
+}
+
 interface FeedbackThreadsContextValue {
   threads: Map<string, LiveThread>;
   currentUser: { name: string; role: Role };
@@ -68,6 +78,20 @@ interface FeedbackThreadsContextValue {
   appendMessage: (itemId: string, body: string) => void;
   /** Used by Inspector deep-link — opens the thread for `itemId` if it exists, otherwise no-op. */
   reopenById: (itemId: string) => void;
+  /** Client-side override of `outcome.phasesApproved` — bumped when the user
+   *  signs off on a section like Orchestrate. Keyed by outcome id. */
+  phasesApprovedOverride: Map<string, number>;
+  /** Bump the override to at least `getPhaseIndex(phaseId) + 1`. No-op when
+   *  the override is already at or above that value. */
+  signOffOutcomePhase: (outcomeId: string, phaseId: PhaseId) => void;
+  /** Client-side decisions on server-seeded FeedbackItem rows. Overlays the
+   *  pending/decided split in the rail without touching the seed. */
+  feedbackDecisions: Map<string, FeedbackDecision>;
+  decideFeedback: (
+    itemId: string,
+    state: FeedbackDecisionState,
+    item?: { summary?: string; submittedBy?: string }
+  ) => void;
   toast: ToastShape | null;
   dismissToast: () => void;
 }
@@ -84,7 +108,57 @@ export function FeedbackThreadsProvider({
   const [threads, setThreads] = useState<Map<string, LiveThread>>(
     () => new Map()
   );
+  const [phasesApprovedOverride, setPhasesApprovedOverride] = useState<
+    Map<string, number>
+  >(() => new Map());
+  const [feedbackDecisions, setFeedbackDecisions] = useState<
+    Map<string, FeedbackDecision>
+  >(() => new Map());
   const [toast, setToast] = useState<ToastShape | null>(null);
+
+  const decideFeedback = useCallback(
+    (
+      itemId: string,
+      state: FeedbackDecisionState,
+      item?: { summary?: string; submittedBy?: string }
+    ) => {
+      setFeedbackDecisions((prev) => {
+        const next = new Map(prev);
+        next.set(itemId, {
+          state,
+          by: currentUser.name,
+          atRelative: "just now",
+        });
+        return next;
+      });
+      // Mirror the existing thread-decision toast pattern.
+      setToast({
+        id: Date.now(),
+        kind: state,
+        title: state === "accepted" ? "Feedback accepted" : "Feedback rejected",
+        body: item?.summary
+          ? `“${item.summary}”${item.submittedBy ? ` — ${item.submittedBy}` : ""}`
+          : item?.submittedBy
+          ? `From ${item.submittedBy}`
+          : "Moved to Recent decisions.",
+      });
+    },
+    [currentUser]
+  );
+
+  const signOffOutcomePhase = useCallback(
+    (outcomeId: string, phaseId: PhaseId) => {
+      const target = getPhaseIndex(phaseId) + 1;
+      setPhasesApprovedOverride((prev) => {
+        const current = prev.get(outcomeId) ?? 0;
+        if (target <= current) return prev;
+        const next = new Map(prev);
+        next.set(outcomeId, target);
+        return next;
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -96,13 +170,16 @@ export function FeedbackThreadsProvider({
     setThreads((prev) => {
       const next = new Map(prev);
       const existing = next.get(seed.itemId);
+      // "Start new thread" semantics: if the existing thread is resolved,
+      // reset state and messages. Otherwise preserve the in-flight messages
+      // and just refresh the seed metadata.
+      const isResolved =
+        existing?.state === "approved" || existing?.state === "rejected";
       next.set(seed.itemId, {
         itemId: seed.itemId,
         anchor: seed.anchor,
-        state: existing?.state === "approved" || existing?.state === "rejected"
-          ? existing.state
-          : "in_thread",
-        messages: existing?.messages ?? [],
+        state: "in_thread",
+        messages: isResolved ? [] : existing?.messages ?? [],
         open: true,
         seed,
       });
@@ -248,6 +325,10 @@ export function FeedbackThreadsProvider({
       setState,
       appendMessage,
       reopenById,
+      phasesApprovedOverride,
+      signOffOutcomePhase,
+      feedbackDecisions,
+      decideFeedback,
       toast,
       dismissToast,
     }),
@@ -260,6 +341,10 @@ export function FeedbackThreadsProvider({
       setState,
       appendMessage,
       reopenById,
+      phasesApprovedOverride,
+      signOffOutcomePhase,
+      feedbackDecisions,
+      decideFeedback,
       toast,
       dismissToast,
     ]
@@ -329,7 +414,30 @@ export function useFeedbackThreadActions() {
     setState: store.setState,
     open: store.open,
     close: store.close,
+    appendMessage: store.appendMessage,
+    reopenById: store.reopenById,
+    signOffOutcomePhase: store.signOffOutcomePhase,
+    decideFeedback: store.decideFeedback,
   };
+}
+
+/** Read the in-session decisions on server-seeded FeedbackItem rows. */
+export function useFeedbackDecisions(): Map<string, FeedbackDecision> {
+  return useStore().feedbackDecisions;
+}
+
+/**
+ * Resolve the effective `phasesApproved` for an outcome — the max of the
+ * server-shipped value and any client-side sign-off override. Reactive: the
+ * caller re-renders when the override changes.
+ */
+export function useEffectivePhasesApproved(
+  outcomeId: string,
+  serverValue: number
+): number {
+  const store = useStore();
+  const override = store.phasesApprovedOverride.get(outcomeId) ?? 0;
+  return Math.max(serverValue, override);
 }
 
 /** Toast surfacing for in-page accept/reject confirmation. */

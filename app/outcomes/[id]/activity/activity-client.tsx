@@ -25,6 +25,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { CopilotFindingsList } from "@/components/copilot-findings-list";
 import { FeedbackThread } from "@/components/feedback-thread";
 import { InviteDialog, type InviteSubmission } from "@/components/invite-dialog";
+import { MembersDialog } from "@/components/members-dialog";
 import { RoleBadge } from "@/components/role-badge";
 import { getOpenAiFindings } from "@/lib/copilot-findings";
 import {
@@ -40,7 +41,42 @@ type LocalFeedback = FeedbackItem & { dirty?: boolean };
 type LocalStakeholder = Stakeholder & { invited?: boolean };
 type Toast =
   | { kind: "accepted" | "rejected"; summary: string }
-  | { kind: "invited"; summary: string };
+  | { kind: "invited"; summary: string }
+  | { kind: "updated"; summary: string }
+  | { kind: "removed"; summary: string; onUndo: () => void };
+
+type ActivityEventKind = "left" | "accepted" | "rejected";
+type ActivityEvent = {
+  id: string;
+  kind: ActivityEventKind;
+  summary: string;
+  actor: string;
+  timestamp: string;
+};
+
+function buildActivityFeed(items: LocalFeedback[]): ActivityEvent[] {
+  const events: ActivityEvent[] = [];
+  for (const f of items) {
+    if (f.status === "accepted" || f.status === "rejected") {
+      events.push({
+        id: `${f.id}-${f.status}`,
+        kind: f.status,
+        summary: f.summary,
+        actor: f.decisionBy ?? "Sarah Chen",
+        timestamp: f.decisionRelative ?? "—",
+      });
+    } else {
+      events.push({
+        id: `${f.id}-left`,
+        kind: "left",
+        summary: f.summary,
+        actor: f.submittedBy,
+        timestamp: f.submittedRelative,
+      });
+    }
+  }
+  return events;
+}
 
 type AriadMessage = {
   id: string;
@@ -138,6 +174,7 @@ export function ActivityClient({
   );
   const [toast, setToast] = useState<Toast | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState(false);
 
   useEffect(() => {
     if (autoOpenInvite) setInviteOpen(true);
@@ -215,7 +252,8 @@ export function ActivityClient({
 
   function flashToast(t: Toast) {
     setToast(t);
-    setTimeout(() => setToast(null), 3500);
+    const ms = t.kind === "removed" ? 6000 : 3500;
+    setTimeout(() => setToast((current) => (current === t ? null : current)), ms);
   }
 
   function decide(id: string, kind: "accepted" | "rejected") {
@@ -236,11 +274,50 @@ export function ActivityClient({
     if (item) flashToast({ kind, summary: item.summary });
   }
 
-  function handleInvite({ stakeholder }: InviteSubmission) {
-    setStakeholders((prev) => [...prev, { ...stakeholder, invited: true }]);
+  function handleInvite({ stakeholder, source }: InviteSubmission) {
+    const fromDirectory = source === "directory";
+    setStakeholders((prev) => [
+      ...prev,
+      { ...stakeholder, invited: !fromDirectory },
+    ]);
     flashToast({
       kind: "invited",
-      summary: `${stakeholder.name} invited as ${ROLE_DEFINITIONS[stakeholder.role].label}`,
+      summary: fromDirectory
+        ? `${stakeholder.name} added as ${ROLE_DEFINITIONS[stakeholder.role].label}`
+        : `${stakeholder.name} invited as ${ROLE_DEFINITIONS[stakeholder.role].label}`,
+    });
+  }
+
+  function handleRoleChange(id: string, nextRole: Role) {
+    setStakeholders((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, role: nextRole } : s))
+    );
+    const person = stakeholders.find((s) => s.id === id);
+    if (person) {
+      flashToast({
+        kind: "updated",
+        summary: `${person.name} is now ${ROLE_DEFINITIONS[nextRole].label}`,
+      });
+    }
+  }
+
+  function handleRemove(id: string) {
+    const index = stakeholders.findIndex((s) => s.id === id);
+    if (index === -1) return;
+    const snapshot = stakeholders[index];
+    setStakeholders((prev) => prev.filter((s) => s.id !== id));
+    flashToast({
+      kind: "removed",
+      summary: `${snapshot.name} removed from this outcome`,
+      onUndo: () => {
+        setStakeholders((prev) => {
+          if (prev.some((s) => s.id === snapshot.id)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(index, next.length), 0, snapshot);
+          return next;
+        });
+        setToast(null);
+      },
     });
   }
 
@@ -249,6 +326,8 @@ export function ActivityClient({
       pending.length === 0 &&
       decided.length === 0 &&
       aiFindings.length === 0;
+
+    const activityEvents = buildActivityFeed(feedback).slice(0, 4);
 
     return (
       <div className="flex flex-col gap-4">
@@ -280,51 +359,59 @@ export function ActivityClient({
           </section>
         ) : null}
 
-        {/* Top row: Where to focus + Members */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Where to focus */}
-          <section className="rounded-2xl border border-primary/30 bg-primary/[0.04]">
-            <header className="flex items-center gap-2 border-b border-primary/20 px-4 py-2.5">
-              <Sparkles className="size-3.5 text-primary" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide text-foreground/90">
-                Where to focus
-              </h3>
-            </header>
-            <div className="flex flex-col gap-2 px-4 py-3">
-              <p className="text-sm font-semibold text-foreground">
-                {quickInsight.title}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {quickInsight.body}
-              </p>
-              <Link
-                href={quickInsight.cta.href}
-                className="inline-flex h-7 w-fit items-center gap-1 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-              >
-                {quickInsight.cta.label}
-                <ArrowRight className="size-3" />
-              </Link>
-            </div>
-          </section>
+        {/* Where to focus */}
+        <section className="rounded-2xl border border-primary/30 bg-primary/[0.04]">
+          <header className="flex items-center gap-2 px-4 pb-2 pt-3">
+            <Sparkles className="size-3.5 text-primary" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-foreground/90">
+              Where to focus
+            </h3>
+          </header>
+          <div className="flex flex-col gap-2 px-4 pb-4 pt-1">
+            <p className="text-sm font-semibold text-foreground">
+              {quickInsight.title}
+            </p>
+            <p className="text-xs text-muted-foreground">{quickInsight.body}</p>
+            <Link
+              href={quickInsight.cta.href}
+              className="mt-1 inline-flex h-7 w-fit items-center gap-1 text-xs font-medium text-primary hover:underline"
+            >
+              {quickInsight.cta.label}
+              <ArrowRight className="size-3" />
+            </Link>
+          </div>
+        </section>
 
-          {/* Members */}
-          <section className="rounded-2xl border border-card-border bg-card">
-            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-              <Users className="size-3.5 text-muted-foreground" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
-                Members
-              </h3>
-              <span className="text-[10px] text-muted-foreground">
-                {stakeholders.length}
-              </span>
-            </header>
-            <div className="flex items-center gap-1.5 px-4 py-3">
-              {stakeholders.slice(0, 4).map((s) => (
-                <Avatar
-                  key={s.id}
-                  size="sm"
-                  className="size-8 border border-card-border"
-                >
+        {/* Members */}
+        <section className="rounded-2xl border border-card-border bg-card">
+          <header className="flex items-center gap-2 px-4 pb-2 pt-3">
+            <Users className="size-3.5 text-muted-foreground" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+              Members
+            </h3>
+            <span className="text-[10px] text-muted-foreground">
+              {stakeholders.length}
+            </span>
+            <button
+              type="button"
+              onClick={() => setMembersOpen(true)}
+              className="ml-auto inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              View all
+              <ArrowRight className="size-3" />
+            </button>
+          </header>
+          <div className="flex items-center gap-1.5 px-4 pb-4 pt-1">
+            {stakeholders.slice(0, 4).map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setMembersOpen(true)}
+                title={`${s.name} · ${ROLE_DEFINITIONS[s.role].short}`}
+                className="rounded-full transition-transform hover:scale-105"
+                aria-label={`View team — ${s.name}, ${ROLE_DEFINITIONS[s.role].short}`}
+              >
+                <Avatar size="sm" className="size-8 border border-card-border">
                   <AvatarFallback
                     style={{
                       backgroundColor: `hsl(${s.avatarHue}, 35%, 30%)`,
@@ -338,75 +425,72 @@ export function ActivityClient({
                       .slice(0, 2)}
                   </AvatarFallback>
                 </Avatar>
-              ))}
-              <button
-                type="button"
-                onClick={() => setInviteOpen(true)}
-                className="flex size-8 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                aria-label="Invite member"
-              >
-                <UserPlus className="size-3.5" />
               </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setInviteOpen(true)}
+              className="flex size-8 items-center justify-center rounded-full border border-dashed border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              aria-label="Invite member"
+            >
+              <UserPlus className="size-3.5" />
+            </button>
+          </div>
+        </section>
+
+        {/* Change requests */}
+        <section
+          id="change-requests"
+          className="scroll-mt-24 rounded-2xl border border-card-border bg-card"
+        >
+          <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <MessageSquare className="size-3.5 text-muted-foreground" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+              Change requests
+            </h3>
+            <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-warning">
+              {pending.length} pending
+            </span>
+          </header>
+          {pending.length === 0 ? (
+            <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
+              <CheckCircle2 className="size-5 text-success" />
+              <p className="text-xs font-medium">Inbox zero</p>
             </div>
-          </section>
-        </div>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border">
+              {pending.map((f) => (
+                <CompactRequestRow
+                  key={f.id}
+                  item={f}
+                  onAccept={() => decide(f.id, "accepted")}
+                  onReject={() => decide(f.id, "rejected")}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
 
-        {/* Lower row: Change requests + Activity */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_304px]">
-          {/* Change requests (compact rows) */}
-          <section
-            id="change-requests"
-            className="scroll-mt-24 rounded-2xl border border-card-border bg-card"
-          >
-            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-              <MessageSquare className="size-3.5 text-muted-foreground" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
-                Change requests
-              </h3>
-              <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-warning">
-                {pending.length} pending
-              </span>
-            </header>
-            {pending.length === 0 ? (
-              <div className="flex flex-col items-center gap-1.5 px-4 py-8 text-center">
-                <CheckCircle2 className="size-5 text-success" />
-                <p className="text-xs font-medium">Inbox zero</p>
-              </div>
-            ) : (
-              <ul className="flex flex-col divide-y divide-border">
-                {pending.map((f) => (
-                  <CompactRequestRow
-                    key={f.id}
-                    item={f}
-                    onAccept={() => decide(f.id, "accepted")}
-                    onReject={() => decide(f.id, "rejected")}
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Activity */}
-          <section className="rounded-2xl border border-card-border bg-card">
-            <header className="flex items-center gap-2 border-b border-border px-4 py-2.5">
-              <History className="size-3.5 text-muted-foreground" />
-              <h3 className="text-[11px] font-semibold uppercase tracking-wide">
-                Activity
-              </h3>
-            </header>
-            {decided.length === 0 ? (
-              <p className="px-4 py-6 text-center text-[10px] text-muted-foreground">
-                No activity yet.
-              </p>
-            ) : (
-              <ul className="flex flex-col divide-y divide-border">
-                {decided.slice(0, 4).map((d) => (
-                  <ActivityRow key={d.id} item={d} />
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
+        {/* Activity */}
+        <section className="rounded-2xl border border-card-border bg-card">
+          <header className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <History className="size-3.5 text-muted-foreground" />
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide">
+              Activity
+            </h3>
+          </header>
+          {activityEvents.length === 0 ? (
+            <p className="px-4 py-6 text-center text-[10px] text-muted-foreground">
+              No activity yet.
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border">
+              {activityEvents.map((evt) => (
+                <ActivityEventRow key={evt.id} event={evt} />
+              ))}
+            </ul>
+          )}
+        </section>
 
         {toast ? <ActivityToast toast={toast} /> : null}
 
@@ -415,6 +499,17 @@ export function ActivityClient({
           onOpenChange={setInviteOpen}
           outcomeName={outcomeName}
           onInvite={handleInvite}
+          existingIds={stakeholders.map((s) => s.id)}
+        />
+
+        <MembersDialog
+          open={membersOpen}
+          onOpenChange={setMembersOpen}
+          outcomeName={outcomeName}
+          members={stakeholders}
+          onAddMember={() => setInviteOpen(true)}
+          onRoleChange={handleRoleChange}
+          onRemove={handleRemove}
         />
       </div>
     );
@@ -782,32 +877,61 @@ function CompactRequestRow({
   );
 }
 
-function ActivityRow({ item }: { item: LocalFeedback }) {
-  const accepted = item.status === "accepted";
+function ActivityEventRow({ event }: { event: ActivityEvent }) {
+  const conf =
+    event.kind === "accepted"
+      ? {
+          chip: "bg-success/15 text-success",
+          icon: <Check className="size-3" />,
+          title: (
+            <>
+              <span className="text-muted-foreground">Change to </span>
+              <span className="font-medium">&ldquo;{event.summary}&rdquo;</span>
+            </>
+          ),
+          subtitle: `Approved by ${event.actor}`,
+        }
+      : event.kind === "rejected"
+      ? {
+          chip: "bg-destructive/15 text-destructive",
+          icon: <X className="size-3" />,
+          title: (
+            <>
+              <span className="text-muted-foreground">Change to </span>
+              <span className="font-medium">&ldquo;{event.summary}&rdquo;</span>
+            </>
+          ),
+          subtitle: `Rejected by ${event.actor}`,
+        }
+      : {
+          chip: "bg-warning/15 text-warning",
+          icon: <MessageSquare className="size-3" />,
+          title: (
+            <>
+              <span className="text-muted-foreground">Feedback </span>
+              <span className="font-medium">&ldquo;{event.summary}&rdquo;</span>
+            </>
+          ),
+          subtitle: `Left by ${event.actor}`,
+        };
+
   return (
-    <li className="flex items-start gap-2 px-4 py-2.5">
+    <li className="flex items-start gap-3 px-4 py-3">
       <span
         className={cn(
-          "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full",
-          accepted
-            ? "bg-success/15 text-success"
-            : "bg-destructive/15 text-destructive"
+          "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full",
+          conf.chip
         )}
       >
-        {accepted ? <Check className="size-2.5" /> : <X className="size-2.5" />}
+        {conf.icon}
       </span>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <p className="line-clamp-2 text-[11px] leading-snug">
-          <span className="text-muted-foreground">
-            {accepted ? "Accepted" : "Rejected"}:{" "}
-          </span>
-          <span className="font-medium">"{item.summary}"</span>
-        </p>
-        <p className="text-[10px] text-muted-foreground">
-          {accepted ? "Approved" : "Rejected"} by{" "}
-          {item.decisionBy ?? "Sarah Chen"} · {item.decisionRelative ?? "—"}
-        </p>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="truncate text-xs leading-snug">{conf.title}</p>
+        <p className="text-[10px] text-muted-foreground">{conf.subtitle}</p>
       </div>
+      <span className="shrink-0 text-[10px] text-muted-foreground">
+        {event.timestamp}
+      </span>
     </li>
   );
 }
@@ -1075,6 +1199,20 @@ function ActivityToast({ toast }: { toast: Toast }) {
           icon: <X className="size-4" />,
           title: "Rejected",
         }
+      : toast.kind === "removed"
+      ? {
+          border: "border-destructive/40 bg-destructive/10",
+          chip: "bg-destructive/20 text-destructive",
+          icon: <X className="size-4" />,
+          title: "Member removed",
+        }
+      : toast.kind === "updated"
+      ? {
+          border: "border-primary/40 bg-primary/10",
+          chip: "bg-primary/20 text-primary",
+          icon: <Check className="size-4" />,
+          title: "Role updated",
+        }
       : {
           border: "border-primary/40 bg-primary/10",
           chip: "bg-primary/20 text-primary",
@@ -1102,6 +1240,15 @@ function ActivityToast({ toast }: { toast: Toast }) {
           <p className="text-sm font-medium">{conf.title}</p>
           <p className="text-xs text-muted-foreground">{toast.summary}</p>
         </div>
+        {toast.kind === "removed" ? (
+          <button
+            type="button"
+            onClick={toast.onUndo}
+            className="ml-2 inline-flex h-7 shrink-0 items-center rounded-md border border-card-border bg-card/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            Undo
+          </button>
+        ) : null}
       </div>
     </div>
   );

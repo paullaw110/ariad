@@ -12,7 +12,23 @@ export interface OrchestrateAgent {
   /** Dimension primarily served. */
   dimension: DimensionId;
   description: string;
+  /** Initial approval state. Defaults to "pending" when omitted; live state is
+   *  tracked in the feedback-threads store. */
+  approval?: ApprovalState;
+  /** Agents bundled inside this one. Only meaningful when `kind === "workflow"`
+   *  or `"team"`. Approving the parent cascades approval to every contained
+   *  agent; rejecting one only flags the parent. */
+  containedAgentIds?: string[];
 }
+
+export interface TaskConfig {
+  trigger?: string;
+  retryPolicy?: string;
+  timeout?: string;
+  escalation?: string;
+}
+
+export type TaskFlowKind = "task" | "decision";
 
 export interface OrchestrateTask {
   id: string;
@@ -22,6 +38,20 @@ export interface OrchestrateTask {
   agentId?: string;
   /** "automated" tasks have an agent; "manual" tasks have personnel. */
   automated: boolean;
+  /** Longer-form rationale; shown in the task detail panel. */
+  description?: string;
+  /** External systems the task touches. */
+  integrations?: string[];
+  /** Runtime configuration (trigger, retry, timeout, escalation). */
+  config?: TaskConfig;
+  /** Visual treatment in the phase task flow. Defaults to "task". */
+  flowKind?: TaskFlowKind;
+  /** Consecutive tasks sharing the same flowGroup render inside a
+   *  "PARALLEL EXECUTION (N)" container in the task flow. */
+  flowGroup?: string;
+  /** Initial approval state. Defaults to "pending" when omitted; live state is
+   *  tracked in the feedback-threads store. */
+  approval?: ApprovalState;
 }
 
 export interface OrchestratePhase {
@@ -116,6 +146,23 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
         dimension: "technology",
         description:
           "Analyzes stored procedures, generates cloud-native equivalents, runs regression tests with developer review at each iteration.",
+        containedAgentIds: ["subagent-sql-translator", "subagent-regression-runner"],
+      },
+      {
+        id: "subagent-sql-translator",
+        name: "SQL Translator",
+        kind: "agent",
+        dimension: "technology",
+        description:
+          "Translates T-SQL stored procedures into Azure SQL equivalents, preserving semantics across dialect differences.",
+      },
+      {
+        id: "subagent-regression-runner",
+        name: "Regression Runner",
+        kind: "agent",
+        dimension: "technology",
+        description:
+          "Runs the regression test suite against translated procs and surfaces semantic diffs against the source.",
       },
       {
         id: "agent-api-documentation",
@@ -132,6 +179,23 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
         dimension: "technology",
         description:
           "Orchestrates build → test → scan → deploy pipeline with auto-rollback on failure.",
+        containedAgentIds: ["subagent-image-builder", "subagent-deploy-controller"],
+      },
+      {
+        id: "subagent-image-builder",
+        name: "Image Builder",
+        kind: "agent",
+        dimension: "technology",
+        description:
+          "Builds container images from source on every merge; signs them and pushes to ACR.",
+      },
+      {
+        id: "subagent-deploy-controller",
+        name: "Deploy Controller",
+        kind: "agent",
+        dimension: "technology",
+        description:
+          "Rolls images out to AKS with canary + auto-rollback on health regression.",
       },
       {
         id: "agent-data-pipeline",
@@ -216,12 +280,15 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "data",
             agentId: "agent-migration-validation",
             automated: true,
+            flowKind: "decision",
           },
           {
             id: "task-runbook",
             title: "Create migration runbook",
             dimension: "process",
-            automated: false,
+            agentId: "agent-migration-validation",
+            automated: true,
+            flowGroup: "draft",
           },
           {
             id: "task-validation-framework",
@@ -229,6 +296,7 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "data",
             agentId: "agent-data-discovery",
             automated: true,
+            flowGroup: "draft",
           },
         ],
         traceTo: [
@@ -299,6 +367,7 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "technology",
             agentId: "workflow-container-deploy",
             automated: true,
+            flowGroup: "build",
           },
           {
             id: "task-openapi",
@@ -306,6 +375,7 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "technology",
             agentId: "agent-api-documentation",
             automated: true,
+            flowGroup: "build",
           },
           {
             id: "task-replace-ftp",
@@ -355,6 +425,7 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "data",
             agentId: "agent-migration-validation",
             automated: true,
+            flowKind: "decision",
           },
           {
             id: "task-pipeline",
@@ -362,12 +433,14 @@ export const ORCHESTRATE_PLANS: Record<string, OrchestratePlan> = {
             dimension: "data",
             agentId: "agent-data-pipeline",
             automated: true,
+            flowGroup: "validation",
           },
           {
             id: "task-rollback-test",
             title: "Rehearse rollback for each phase",
             dimension: "process",
             automated: false,
+            flowGroup: "validation",
           },
         ],
         traceTo: [
@@ -630,8 +703,245 @@ export const TESTING_PLANS: Record<string, TestingPlan> = {
   },
 };
 
+/**
+ * Per-task detail (description, integrations, config). Stored separately so the
+ * phase definitions stay legible; merged in at read time by `getOrchestratePlan`.
+ */
+const TASK_DETAILS: Record<
+  string,
+  { description: string; integrations: string[]; config: TaskConfig }
+> = {
+  // Phase 1 — Assessment & Planning
+  "task-catalog": {
+    description:
+      "Crawls every connected source — Oracle, SAP, SQL Server, file shares — to produce a unified inventory of databases, tables, columns, and PII candidates.",
+    integrations: ["Oracle 12c", "SAP ECC 6.0", "SQL Server", "PII Lexicon"],
+    config: {
+      trigger: "Manual kick-off, then nightly",
+      retryPolicy: "3× exponential backoff",
+      timeout: "4h per source",
+      escalation: "Data Engineer after 3 failures",
+    },
+  },
+  "task-target-schema": {
+    description:
+      "Translates the unified source catalog into a normalized Azure SQL target schema with explicit PII flags and lineage back to source tables.",
+    integrations: ["SAP S/4HANA", "Azure SQL Database"],
+    config: {
+      trigger: "On approval of source catalog",
+      retryPolicy: "Re-run on schema change",
+      timeout: "30s per table",
+      escalation: "Human operator after 3 failures",
+    },
+  },
+  "task-runbook": {
+    description:
+      "Drafts the cutover runbook — step-by-step procedures, owners, comm plans, and rollback gates per phase — from the validated source/target catalog, with human review at each iteration.",
+    integrations: ["Confluence", "PagerDuty", "Azure DevOps"],
+    config: {
+      trigger: "On approval of target schema",
+      retryPolicy: "Re-draft on schema or owner change",
+      timeout: "10m per draft pass",
+      escalation: "Migration Lead on slip > 1 week",
+    },
+  },
+  "task-validation-framework": {
+    description:
+      "Stands up the comparison harness — checksums, row counts, golden-record probes — that every cutover run will use to certify parity.",
+    integrations: ["Azure Data Factory", "Azure SQL Database", "Source Oracle"],
+    config: {
+      trigger: "Continuous after framework deploy",
+      retryPolicy: "Quarantine + alert on parity drift",
+      timeout: "15m per probe",
+      escalation: "DBA after 5 consecutive failures",
+    },
+  },
+
+  // Phase 2 — Infrastructure & Cloud Setup
+  "task-landing-zone": {
+    description:
+      "Generates and applies the Azure landing-zone IaC: subscriptions, management groups, policy assignments, and baseline RBAC.",
+    integrations: ["Azure ARM", "Terraform", "Microsoft Entra ID"],
+    config: {
+      trigger: "On phase approval",
+      retryPolicy: "Rollback on plan-apply mismatch",
+      timeout: "45m end-to-end",
+      escalation: "Cloud Architect on policy violations",
+    },
+  },
+  "task-identity": {
+    description:
+      "Migrates legacy AD principals to Entra ID, enrolls MFA, and enforces conditional-access baseline.",
+    integrations: ["Active Directory", "Microsoft Entra ID"],
+    config: {
+      trigger: "Owned by Security Engineer",
+      escalation: "CISO on exception > 24h",
+    },
+  },
+  "task-network": {
+    description:
+      "Configures the ExpressRoute / VPN topology between corporate datacenters and the new Azure landing zone.",
+    integrations: ["Cisco ASA", "Azure VNet", "ExpressRoute"],
+    config: {
+      trigger: "Owned by Network Engineer",
+      escalation: "Network Architect on packet-loss > 0.1%",
+    },
+  },
+  "task-observability": {
+    description:
+      "Wires Azure Monitor + Log Analytics agents on every workload and authors the baseline alert pack.",
+    integrations: ["Azure Monitor", "Log Analytics", "Grafana"],
+    config: {
+      trigger: "Owned by DevOps Engineer",
+      escalation: "SRE on missing telemetry > 12h",
+    },
+  },
+
+  // Phase 3 — Service Migration
+  "task-containerize": {
+    description:
+      "Rebuilds the .NET Framework 4.x services as .NET 8 containers, runs the regression suite, and pushes images to ACR.",
+    integrations: [".NET 8 SDK", "Azure Container Registry", "GitHub Actions"],
+    config: {
+      trigger: "Per-service on merge to main",
+      retryPolicy: "3× build retry, then quarantine",
+      timeout: "12m per service",
+      escalation: ".NET Lead on red builds > 2h",
+    },
+  },
+  "task-openapi": {
+    description:
+      "Inspects each .NET service to produce OpenAPI 3.1 specs + integration tests; keeps docs in sync with the codebase.",
+    integrations: [".NET 8", "Swashbuckle", "Stoplight"],
+    config: {
+      trigger: "On service deploy",
+      retryPolicy: "Re-run on signature change",
+      timeout: "30s per endpoint",
+      escalation: "API Owner on spec drift",
+    },
+  },
+  "task-replace-ftp": {
+    description:
+      "Replaces unencrypted FTP batch transfers with Azure Data Factory SFTP pipelines + managed-identity auth.",
+    integrations: ["FTP", "Azure Data Factory", "Azure Key Vault"],
+    config: {
+      trigger: "Owned by Data Engineer",
+      escalation: "Data Lead on pipeline failure rate > 1%",
+    },
+  },
+  "task-api-gateway": {
+    description:
+      "Stands up Azure API Management as the front door — throttling, OAuth, response caching, custom domain.",
+    integrations: ["Azure API Management", "Microsoft Entra ID"],
+    config: {
+      trigger: "Owned by Platform Engineer",
+      escalation: "Security Eng on policy regression",
+    },
+  },
+
+  // Phase 4 — Data Migration & Validation
+  "task-cutover-1": {
+    description:
+      "Cuts the first 15 production databases over to Azure SQL with parity checks at every step.",
+    integrations: ["Oracle 12c", "Azure SQL Database", "Azure Data Factory"],
+    config: {
+      trigger: "Scheduled maintenance window",
+      retryPolicy: "Auto-rollback on parity failure",
+      timeout: "4h per batch",
+      escalation: "Human operator after 3 failures",
+    },
+  },
+  "task-cutover-2": {
+    description:
+      "Cuts the remaining 32 databases over once Phase 1 has been steady-state for 72h.",
+    integrations: ["Oracle 12c", "Azure SQL Database", "Azure Data Factory"],
+    config: {
+      trigger: "After 72h of steady-state on Phase 1",
+      retryPolicy: "Auto-rollback on parity failure",
+      timeout: "6h per batch",
+      escalation: "Human operator after 3 failures",
+    },
+  },
+  "task-pipeline": {
+    description:
+      "Continuously compares source and target data during and after each cutover, flagging discrepancies in real-time.",
+    integrations: ["Azure SQL Database", "Source Oracle", "PagerDuty"],
+    config: {
+      trigger: "Continuous",
+      retryPolicy: "3× exponential backoff",
+      timeout: "30s per probe",
+      escalation: "Human operator after 3 failures",
+    },
+  },
+  "task-rollback-test": {
+    description:
+      "Drills the rollback path for each cutover batch end-to-end on a parallel non-prod environment.",
+    integrations: ["Non-prod Azure Subscription", "Runbook"],
+    config: {
+      trigger: "T-7 days before each cutover",
+      escalation: "Program Director on missed drill",
+    },
+  },
+
+  // Phase 5 — Governance & Go-Live
+  "task-audit-evidence": {
+    description:
+      "Continuously gathers SOC 2 evidence (config snapshots, access logs, change records) and drafts the auditor packet.",
+    integrations: ["Azure Policy", "Log Analytics", "ServiceNow"],
+    config: {
+      trigger: "Continuous",
+      retryPolicy: "Re-collect on control gap",
+      timeout: "1h per control",
+      escalation: "Compliance Officer on overdue evidence",
+    },
+  },
+  "task-pii-scan": {
+    description:
+      "Pattern-matches PII across the migrated estate; raises governance tickets for any unencrypted exposure.",
+    integrations: ["Azure SQL Database", "Microsoft Purview"],
+    config: {
+      trigger: "Pre-cutover and weekly",
+      retryPolicy: "Re-scan on schema change",
+      timeout: "2h full estate",
+      escalation: "Data Privacy Officer on critical hit",
+    },
+  },
+  "task-training": {
+    description:
+      "Maps each role's current skills against the target architecture and rolls out the matched learning path.",
+    integrations: ["MS Learn", "Pluralsight", "HRIS"],
+    config: {
+      trigger: "On phase approval; refresh quarterly",
+      retryPolicy: "Resend on missed milestone",
+      timeout: "8h per learner / week",
+      escalation: "People Lead on completion < 70%",
+    },
+  },
+  "task-go-live": {
+    description:
+      "Final customer go-live: smoke tests, comms, on-call rotation handoff, and 30-day hypercare plan.",
+    integrations: ["PagerDuty", "Statuspage", "Runbook"],
+    config: {
+      trigger: "Owned by Program Director",
+      escalation: "Exec sponsor on Sev 1 inside hypercare",
+    },
+  },
+};
+
 export function getOrchestratePlan(outcomeId: string): OrchestratePlan | undefined {
-  return ORCHESTRATE_PLANS[outcomeId];
+  const plan = ORCHESTRATE_PLANS[outcomeId];
+  if (!plan) return undefined;
+  // Merge per-task detail on the way out.
+  return {
+    ...plan,
+    phases: plan.phases.map((phase) => ({
+      ...phase,
+      tasks: phase.tasks.map((t) => {
+        const detail = TASK_DETAILS[t.id];
+        return detail ? { ...t, ...detail } : t;
+      }),
+    })),
+  };
 }
 
 export function getAutomatePlan(outcomeId: string): AutomatePlan | undefined {

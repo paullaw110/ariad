@@ -4,7 +4,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -30,11 +32,12 @@ export const VENDOR_MAP: Record<DimensionId, string[]> = {
   technology: ["Azure", "AWS", "SAP", "GitHub"],
   data: ["Oracle", "SQL Server"],
   process: ["Jira / ServiceNow"],
-  // People is a stakeholder map — there is no realistic connector source for
-  // stance / cloud skill / system ownership. Comes from Customer Relations
-  // (formal team) + the AI Interview / workshop. Entra ID stays on governance
-  // where directory data (users, groups, policies) actually belongs.
-  people: [],
+  // Per Khane on the May 15 mockup call: "we'll need to integrate with ADIO
+  // [Entra ID]... GitHub... those services are going to fill in things like
+  // people." Entra ID gives org structure + role/group memberships; GitHub
+  // gives code ownership (proxy for Custom .NET APIs). CR + AI Interview
+  // layer the stance / skill / formal-team context on top.
+  people: ["Entra ID", "GitHub"],
   governance: ["Entra ID"],
 };
 
@@ -54,15 +57,46 @@ export function isConnectorPrimary(dim: DimensionId): boolean {
 }
 
 /**
- * Which AI interview question ids fan out into each dimension. Empty by default
- * — prototype state. Used by dimensionCoverage to factor interview completion.
+ * Which AI interview question ids fan out into each dimension. Must stay in sync
+ * with DIMENSION_QUESTIONS in lib/ariad-chat.ts. Used by dimensionCoverage to
+ * factor interview completion into per-dimension confidence.
  */
 export const INTERVIEW_BY_DIM: Record<DimensionId, string[]> = {
-  technology: [],
-  data: [],
-  process: [],
-  people: [],
-  governance: [],
+  technology: [
+    "tech-openapi",
+    "tech-runtime",
+    "tech-mq",
+    "tech-oracle-eos",
+    "tech-integrations",
+  ],
+  data: [
+    "data-warehouse-truth",
+    "data-pii",
+    "data-volume",
+    "data-cdc",
+    "data-quality",
+  ],
+  process: [
+    "process-reconciliation",
+    "process-handoffs",
+    "process-volume",
+    "process-sla",
+    "process-owner",
+  ],
+  people: [
+    "people-abap",
+    "people-aws",
+    "people-lead",
+    "people-gap",
+    "people-change",
+  ],
+  governance: [
+    "gov-residency",
+    "gov-change-control",
+    "gov-audit",
+    "gov-access",
+    "gov-dr",
+  ],
 };
 
 /**
@@ -104,6 +138,12 @@ interface DiscoveryStateValue {
    * populated layout as flows complete.
    */
   discoveredFindings: Map<DimensionId, DiscoveryFinding[]>;
+  /**
+   * Ad-hoc connector sources the user attached to a dim via "Add Connector".
+   * Layered on top of VENDOR_MAP[dim] to drive the connector card grid in
+   * the empty state. Vendors must match Connector.vendor exactly.
+   */
+  adHocSources: Map<DimensionId, string[]>;
 
   // mutations
   syncConnector: (id: string) => void;
@@ -112,7 +152,11 @@ interface DiscoveryStateValue {
   saveInterviewAnswer: (questionId: string, body: string) => void;
   skipPrompt: (promptId: string) => void;
   unskipPrompt: (promptId: string) => void;
-  correctFinding: (findingId: string, patch: FindingPatch) => void;
+  correctFinding: (
+    findingId: string,
+    patch: FindingPatch,
+    opts?: { userFeedback?: string }
+  ) => void;
   approveCorrection: (eventId: string) => void;
   rejectCorrection: (eventId: string) => void;
   dismissRelatedFromCorrection: (eventId: string, findingId: string) => void;
@@ -120,6 +164,7 @@ interface DiscoveryStateValue {
     dim: DimensionId,
     findings: DiscoveryFinding[]
   ) => void;
+  addAdHocSource: (dim: DimensionId, vendor: string) => void;
 }
 
 /** Mock approver name shown on pending structural corrections. */
@@ -175,13 +220,36 @@ function relatedFindingsForCorrection(
 
 const Ctx = createContext<DiscoveryStateValue | null>(null);
 
+interface PersistedConnectorOverride {
+  status: ConnectorStatus;
+  lastSyncRelative?: string;
+  recordsIngestedLastRun?: number;
+}
+
+interface PersistedShape {
+  v: 1;
+  findingConfirmation?: Array<[string, ItemConfirmation]>;
+  crConfirmation?: Array<[string, ItemConfirmation]>;
+  interviewAnswers?: Array<[string, InterviewAnswer]>;
+  skippedPromptIds?: string[];
+  findingPatches?: Array<[string, FindingPatch]>;
+  correctionLog?: CorrectionEvent[];
+  discoveredFindings?: Array<[DimensionId, DiscoveryFinding[]]>;
+  adHocSources?: Array<[DimensionId, string[]]>;
+  connectorOverrides?: Array<[string, PersistedConnectorOverride]>;
+}
+
 export function DiscoveryStateProvider({
   children,
+  outcomeId,
   initialConnectors,
   initialDimensions,
   initialCrFindings,
 }: {
   children: React.ReactNode;
+  /** Used as the localStorage key namespace so different outcomes don't
+   *  clobber each other. When omitted, persistence is disabled. */
+  outcomeId?: string;
   initialConnectors: Connector[];
   initialDimensions: DiscoveryDimension[];
   initialCrFindings: CRFinding[];
@@ -208,6 +276,9 @@ export function DiscoveryStateProvider({
   const [correctionLog, setCorrectionLog] = useState<CorrectionEvent[]>(() => []);
   const [discoveredFindings, setDiscoveredFindings] = useState<
     Map<DimensionId, DiscoveryFinding[]>
+  >(() => new Map());
+  const [adHocSources, setAdHocSources] = useState<
+    Map<DimensionId, string[]>
   >(() => new Map());
 
   const syncConnector = useCallback((id: string) => {
@@ -283,7 +354,11 @@ export function DiscoveryStateProvider({
   }, []);
 
   const correctFinding = useCallback(
-    (findingId: string, patch: FindingPatch) => {
+    (
+      findingId: string,
+      patch: FindingPatch,
+      opts?: { userFeedback?: string }
+    ) => {
       // Build patch + previous snapshot. Look up the finding (with any prior
       // patch already applied) to capture pre-values for the keys being
       // changed.
@@ -353,6 +428,7 @@ export function DiscoveryStateProvider({
         approverName: structural ? MOCK_APPROVER : undefined,
         relatedFindings,
         dismissedRelated: [],
+        userFeedback: opts?.userFeedback,
       };
       setCorrectionLog((prev) => [event, ...prev]);
     },
@@ -425,6 +501,136 @@ export function DiscoveryStateProvider({
     []
   );
 
+  const addAdHocSource = useCallback(
+    (dim: DimensionId, vendor: string) => {
+      setAdHocSources((prev) => {
+        const existing = prev.get(dim) ?? [];
+        if (existing.includes(vendor)) return prev;
+        const next = new Map(prev);
+        next.set(dim, [...existing, vendor]);
+        return next;
+      });
+    },
+    []
+  );
+
+  // ── localStorage persistence ───────────────────────────────────────────
+  // Hydrate from storage on mount; write on changes. Skip the first write so
+  // mounting doesn't clobber storage with the empty initial state.
+  const hydratedRef = useRef(false);
+  const storageKey = outcomeId ? `ariad.discovery.${outcomeId}.v1` : null;
+
+  useEffect(() => {
+    if (!storageKey) {
+      hydratedRef.current = true;
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedShape;
+        if (parsed?.v === 1) {
+          if (parsed.findingConfirmation)
+            setFindingConf(new Map(parsed.findingConfirmation));
+          if (parsed.crConfirmation)
+            setCrConfirmation(new Map(parsed.crConfirmation));
+          if (parsed.interviewAnswers)
+            setInterviewAnswers(new Map(parsed.interviewAnswers));
+          if (parsed.skippedPromptIds)
+            setSkipped(new Set(parsed.skippedPromptIds));
+          if (parsed.findingPatches)
+            setFindingPatches(new Map(parsed.findingPatches));
+          if (parsed.correctionLog) setCorrectionLog(parsed.correctionLog);
+          if (parsed.discoveredFindings)
+            setDiscoveredFindings(new Map(parsed.discoveredFindings));
+          if (parsed.adHocSources)
+            setAdHocSources(new Map(parsed.adHocSources));
+          if (parsed.connectorOverrides) {
+            const overrides = new Map(parsed.connectorOverrides);
+            setConnectors((prev) =>
+              prev.map((c) => {
+                const ov = overrides.get(c.id);
+                if (!ov) return c;
+                return {
+                  ...c,
+                  status: ov.status,
+                  lastSyncRelative: ov.lastSyncRelative ?? c.lastSyncRelative,
+                  recordsIngestedLastRun:
+                    ov.recordsIngestedLastRun ?? c.recordsIngestedLastRun,
+                };
+              })
+            );
+          }
+        }
+      }
+    } catch {
+      // Corrupted entry — drop it and start fresh.
+      try {
+        window.localStorage.removeItem(storageKey);
+      } catch {
+        /* no-op */
+      }
+    }
+    hydratedRef.current = true;
+  // Hydrate exactly once per outcome.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!storageKey) return;
+    if (!hydratedRef.current) return;
+    try {
+      const connectorOverrides: Array<[string, PersistedConnectorOverride]> =
+        [];
+      for (let i = 0; i < connectors.length; i++) {
+        const c = connectors[i];
+        const seed = initialConnectors[i];
+        if (
+          !seed ||
+          c.status !== seed.status ||
+          c.lastSyncRelative !== seed.lastSyncRelative ||
+          c.recordsIngestedLastRun !== seed.recordsIngestedLastRun
+        ) {
+          connectorOverrides.push([
+            c.id,
+            {
+              status: c.status,
+              lastSyncRelative: c.lastSyncRelative,
+              recordsIngestedLastRun: c.recordsIngestedLastRun,
+            },
+          ]);
+        }
+      }
+      const payload: PersistedShape = {
+        v: 1,
+        findingConfirmation: Array.from(findingConfirmation.entries()),
+        crConfirmation: Array.from(crConfirmation.entries()),
+        interviewAnswers: Array.from(interviewAnswers.entries()),
+        skippedPromptIds: Array.from(skippedPromptIds),
+        findingPatches: Array.from(findingPatches.entries()),
+        correctionLog,
+        discoveredFindings: Array.from(discoveredFindings.entries()),
+        adHocSources: Array.from(adHocSources.entries()),
+        connectorOverrides,
+      };
+      window.localStorage.setItem(storageKey, JSON.stringify(payload));
+    } catch {
+      /* quota or serialization error — skip this write */
+    }
+  }, [
+    storageKey,
+    connectors,
+    initialConnectors,
+    findingConfirmation,
+    crConfirmation,
+    interviewAnswers,
+    skippedPromptIds,
+    findingPatches,
+    correctionLog,
+    discoveredFindings,
+    adHocSources,
+  ]);
+
   const value = useMemo<DiscoveryStateValue>(
     () => ({
       connectors,
@@ -437,6 +643,7 @@ export function DiscoveryStateProvider({
       findingPatches,
       correctionLog,
       discoveredFindings,
+      adHocSources,
       syncConnector,
       setCrFindingState,
       setFindingConfirmation,
@@ -448,6 +655,7 @@ export function DiscoveryStateProvider({
       rejectCorrection,
       dismissRelatedFromCorrection,
       appendDiscoveredFindings,
+      addAdHocSource,
     }),
     [
       connectors,
@@ -460,6 +668,7 @@ export function DiscoveryStateProvider({
       findingPatches,
       correctionLog,
       discoveredFindings,
+      adHocSources,
       syncConnector,
       setCrFindingState,
       setFindingConfirmation,
@@ -471,6 +680,7 @@ export function DiscoveryStateProvider({
       rejectCorrection,
       dismissRelatedFromCorrection,
       appendDiscoveredFindings,
+      addAdHocSource,
     ]
   );
 

@@ -1,3 +1,7 @@
+import type {
+  StakeholderSkillLevel,
+  StakeholderStance,
+} from "./discovery";
 import type { DimensionId } from "./section-state";
 
 export interface CRFinding {
@@ -8,6 +12,15 @@ export interface CRFinding {
   body: string;
   /** Where this came from in the CR product. Pure breadcrumb. */
   source: "stakeholders" | "metrics" | "acceptance" | "constraints" | "context";
+  /** Stakeholder profile — present only on CR rows that carry a person. When
+   *  set, confirming the row produces a stakeholder card on the People dim. */
+  stakeholder?: {
+    role: string;
+    department: string;
+    skill: StakeholderSkillLevel;
+    stance: StakeholderStance;
+    ownedSystems: string[];
+  };
 }
 
 /**
@@ -17,34 +30,22 @@ export interface CRFinding {
  * territory.
  */
 export const CR_FINDINGS: CRFinding[] = [
-  // People — heavy
+  // People — most stakeholders surface via SAP and GitHub scans (their
+  // module/code ownership). CR contributes only the people who don't show up
+  // in either system — e.g. security, who's a relationship layer.
   {
-    id: "cr-people-owner",
+    id: "cr-people-maria-thompson",
     dimension: "people",
-    title: "Outcome owner identified",
-    body: "Sarah Chen (VP of Data Engineering) is accountable for this outcome.",
+    title: "Maria Thompson",
+    body: "Raised SOC 2 / encryption-at-rest gaps in Governance. Needs to be looped into the masking strategy decision.",
     source: "stakeholders",
-  },
-  {
-    id: "cr-people-approvers",
-    dimension: "people",
-    title: "Two approvers assigned",
-    body: "James Rodriguez (Senior Engineering Manager) and David Park (Cloud Architecture Lead) are approving.",
-    source: "stakeholders",
-  },
-  {
-    id: "cr-people-contributors",
-    dimension: "people",
-    title: "Contributor team formed",
-    body: "Anika Patel and Maria Thompson are contributing day-to-day.",
-    source: "stakeholders",
-  },
-  {
-    id: "cr-people-exec-sponsor",
-    dimension: "people",
-    title: "Exec sponsorship",
-    body: "Lee Watanabe (VP, Customer Engineering) is the exec sponsor — kept in the loop, not approving.",
-    source: "stakeholders",
+    stakeholder: {
+      role: "Security Engineer",
+      department: "Security",
+      skill: "Intermediate",
+      stance: "Cautious",
+      ownedSystems: ["Identity controls", "KMS"],
+    },
   },
 
   // Process — framing

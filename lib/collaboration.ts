@@ -636,3 +636,19 @@ export function getCollaboration(
 ): OutcomeCollaboration | undefined {
   return COLLABORATION[outcomeId];
 }
+
+/**
+ * Organisation-wide directory of people who have appeared on any outcome.
+ * Used by the "Add member" dialog to pick existing team members (the common
+ * case) before falling back to inviting someone new by email. De-duplicated
+ * by stakeholder id; first occurrence wins for title/role/avatar.
+ */
+export function getOrgDirectory(): Stakeholder[] {
+  const byId = new Map<string, Stakeholder>();
+  for (const outcome of Object.values(COLLABORATION)) {
+    for (const s of outcome.stakeholders) {
+      if (!byId.has(s.id)) byId.set(s.id, s);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+}

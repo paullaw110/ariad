@@ -12,6 +12,8 @@ export interface GapRow {
   gapPercent: number;
   severity: Severity;
   approval: ApprovalState;
+  /** ID of the OrchestrateAgent recommended to close this gap. */
+  recommendationAgentId?: string;
 }
 
 export interface ScopeItem {
@@ -68,6 +70,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 50,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "workflow-schema-migration",
       },
       {
         id: "gap-tech-db",
@@ -78,6 +81,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 65,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-migration-validation",
       },
       {
         id: "gap-tech-middleware",
@@ -88,6 +92,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 60,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "workflow-container-deploy",
       },
       {
         id: "gap-tech-transfer",
@@ -98,6 +103,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 75,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-data-pipeline",
       },
       {
         id: "gap-tech-infra",
@@ -108,6 +114,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 40,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "workflow-infra-provision",
       },
       // Data
       {
@@ -119,6 +126,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 70,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-data-discovery",
       },
       {
         id: "gap-data-pii",
@@ -129,6 +137,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 60,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-pii-scanner",
       },
       {
         id: "gap-data-quality",
@@ -139,6 +148,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 45,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "agent-migration-validation",
       },
       // Process
       {
@@ -150,6 +160,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 70,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-approval-routing",
       },
       {
         id: "gap-process-credit",
@@ -160,6 +171,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 60,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "agent-approval-routing",
       },
       {
         id: "gap-process-reporting",
@@ -170,6 +182,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 55,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "agent-data-pipeline",
       },
       // People
       {
@@ -181,6 +194,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 60,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "agent-skills-assessment",
       },
       {
         id: "gap-people-roles",
@@ -191,6 +205,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 45,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "agent-skills-assessment",
       },
       // Governance
       {
@@ -202,6 +217,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 35,
         severity: "medium",
         approval: "pending",
+        recommendationAgentId: "workflow-compliance-audit",
       },
       {
         id: "gap-gov-audit",
@@ -212,6 +228,7 @@ export const GAP_DATA: Record<string, OutcomeGap> = {
         gapPercent: 55,
         severity: "high",
         approval: "pending",
+        recommendationAgentId: "workflow-compliance-audit",
       },
     ],
     scopeItems: [

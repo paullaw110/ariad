@@ -53,6 +53,10 @@ export interface CorrectionEvent {
   relatedFindings: RelatedFindingRef[];
   /** Related finding IDs the user has dismissed from the suggestion list. */
   dismissedRelated: string[];
+  /** Original free-text feedback the user typed into Tell Ariad (when the
+   *  correction came from the conversational flow). Persisted so the log can
+   *  read like "Sarah said X, so I updated Y" instead of a bare field diff. */
+  userFeedback?: string;
 }
 
 export interface DiscoveryFinding {
@@ -94,6 +98,35 @@ export interface DiscoveryFinding {
   stakeholderStance?: StakeholderStance;
   /** Systems this stakeholder owns / is responsible for (chip row). */
   ownedSystems?: string[];
+
+  /* ── Process-card fields ───────────────────────────────────────────────────
+   * When `processSteps` is present the card renders the Process-dim layout
+   * (process name + throughput/cycle-time/step-count meta) and the side panel
+   * shows the full flow + identified issues. `title` is the process name,
+   * `category` its function (e.g. "Finance"). */
+
+  /** Throughput line — e.g. "~340/day". */
+  processThroughput?: string;
+  /** Average cycle time — e.g. "4.2 days avg". */
+  processAvgDuration?: string;
+  /** Ordered flow steps. Presence flips the card to the Process layout. */
+  processSteps?: ProcessStep[];
+  /** AI-identified problems with the process. */
+  processIssues?: string[];
+}
+
+export type ProcessAutomation = "manual" | "automated" | "semi-auto";
+
+/** One step in a business-process flow (Process dimension). */
+export interface ProcessStep {
+  name: string;
+  /** Who performs the step — e.g. "Finance", "Customer". */
+  owner?: string;
+  /** How long it takes — e.g. "2–8 hrs", "< 1 min". */
+  duration?: string;
+  automation: ProcessAutomation;
+  /** Flag the step as a problem area (red marker + warning icon). */
+  flagged?: boolean;
 }
 
 /** Default approval state derived from status when no explicit value is set. */
@@ -118,6 +151,121 @@ export function applyFindingPatch(
   return { ...finding, ...patch };
 }
 
+export type DependencyRisk = "high" | "medium" | "low";
+
+/** A directed dependency between two discovered systems. */
+export interface SystemDependency {
+  id: string;
+  /** Source system — the side that depends on the target. */
+  from: string;
+  /** Target system being depended on. */
+  to: string;
+  /** How the two systems are connected, e.g. "Direct DB connection". */
+  connection: string;
+  risk: DependencyRisk;
+  /** True when the dependency still needs information from the team. */
+  needsInfo?: boolean;
+  /** Why this dependency carries the risk it does. */
+  riskAssessment: string;
+  /** What this dependency means for the migration outcome. */
+  outcomeImpact: string;
+}
+
+/** A directed data flow between two systems (Data dimension). */
+export interface DataFlow {
+  id: string;
+  /** Source system the data moves from. */
+  from: string;
+  /** Destination system the data moves to. */
+  to: string;
+  /** Cadence, e.g. "Real-time", "Nightly", "Hourly", "On-demand". */
+  frequency: string;
+  /** Transport / mechanism, e.g. "Direct DB write", "ETL (SSIS package)". */
+  method: string;
+  /** Approximate volume, e.g. "~2K writes/day". */
+  volume: string;
+  /** Flagged as carrying sensitive data (PII) — shows the red lock. */
+  sensitive?: boolean;
+}
+
+/** Remediation plan attached to a skill gap (People dimension). */
+export interface SkillRemediation {
+  /** Strategy headline, e.g. "Training + Partnering". */
+  approach: string;
+  /** Rough effort window, e.g. "4-5 months". */
+  timeline: string;
+  /** Ordered remediation actions. */
+  actions: string[];
+}
+
+/** A team skill gap with current→target capability and a remediation plan. */
+export interface SkillGap {
+  id: string;
+  /** Skill area, e.g. "Cloud Architecture (Azure)". */
+  skill: string;
+  severity: DependencyRisk;
+  /** Current capability level, 0-100. */
+  current: number;
+  /** Target capability level, 0-100. */
+  target: number;
+  remediation?: SkillRemediation;
+}
+
+/** A governance gap with impact + remediation (Governance dimension). */
+export interface GovernanceGap {
+  id: string;
+  /** Area, e.g. "Access Management". */
+  area: string;
+  severity: DependencyRisk;
+  description: string;
+  /** Why it matters / consequence. */
+  impact: string;
+  /** Recommended remediation. */
+  recommendation: string;
+}
+
+export type ComplianceStatus = "compliant" | "partial" | "non-compliant";
+
+/** A compliance framework's posture (Governance dimension). */
+export interface ComplianceFramework {
+  id: string;
+  /** Framework name, e.g. "SOC 2 Type II". */
+  name: string;
+  /** What it covers, e.g. "All production systems". */
+  scope: string;
+  /** Total controls in scope. */
+  controls: number;
+  /** Open gaps against the framework. */
+  gaps: number;
+  status: ComplianceStatus;
+  /** Narrative notes (last audit, key gaps, migration impact). */
+  notes: string;
+}
+
+/** A required approval gate (Governance dimension). */
+export interface ApprovalGate {
+  id: string;
+  /** Gate name, e.g. "Architecture Review Board". */
+  name: string;
+  /** Owning team, e.g. "CTO Office". */
+  owner: string;
+  /** Typical lead time, e.g. "2-3 weeks". */
+  duration: string;
+  /** Status label, e.g. "Required". */
+  status: string;
+}
+
+/** A recent audit finding (Governance dimension). */
+export interface AuditFinding {
+  id: string;
+  finding: string;
+  /** Where it came from, e.g. "Internal Audit Q3". */
+  source: string;
+  /** ISO-ish date string, e.g. "2024-09". */
+  date: string;
+  severity: DependencyRisk;
+}
+
 export interface DiscoveryDimension {
   id: DimensionId;
   label: string;
@@ -132,6 +280,20 @@ export interface DiscoveryDimension {
   dependencyCount?: number;
   /** Mock count of dependencies still needing info. */
   dependenciesNeedInfo?: number;
+  /** Inter-system dependencies surfaced for this dimension. */
+  dependencies?: SystemDependency[];
+  /** Data flows between systems (Data dimension). */
+  dataFlows?: DataFlow[];
+  /** Team skill gaps + remediation plans (People dimension). */
+  skillGaps?: SkillGap[];
+  /** Identified governance gaps (Governance dimension). */
+  governanceGaps?: GovernanceGap[];
+  /** Compliance framework posture (Governance dimension). */
+  complianceFrameworks?: ComplianceFramework[];
+  /** Required approval gates (Governance dimension). */
+  approvalGates?: ApprovalGate[];
+  /** Recent audit findings (Governance dimension). */
+  auditFindings?: AuditFinding[];
 }
 
 export interface OutcomeDiscovery {
@@ -468,11 +630,71 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         label: "Technology",
         description: "Systems, infrastructure, and platform inventory.",
         summary:
-          "Core systems (SAP ERP, Oracle DB, .NET APIs) identified. Gaps remain around middleware dependencies, undocumented integrations, and custom ABAP extent. Infrastructure hosting details partially captured.",
+          "Core systems (SAP ERP, Oracle DB, .NET APIs) identified on-premises. AWS connector picked up an existing dev VPC and pilot S3 footprint in us-east-1 — useful as a landing-zone reference. Gaps remain around middleware dependencies, undocumented integrations, and custom ABAP extent.",
         aiPrompt:
           "What middleware connects your systems? Are there undocumented APIs?",
-        dependencyCount: 5,
+        dependencyCount: 7,
         dependenciesNeedInfo: 3,
+        dependencies: [
+          {
+            id: "dep-sap-oracle",
+            from: "SAP ERP",
+            to: "Oracle Database",
+            connection: "Direct DB connection",
+            risk: "high",
+            riskAssessment:
+              "Tightly coupled via direct SQL. Schema changes in Oracle will break SAP custom programs. 12 cross-schema stored procedures create hidden dependencies.",
+            outcomeImpact:
+              "Critical path for data migration — all transactional data flows through this connection. Failure would halt order processing.",
+          },
+          {
+            id: "dep-dotnet-sap",
+            from: "Custom .NET APIs",
+            to: "SAP ERP",
+            connection: "RFC/BAPI calls",
+            risk: "high",
+            needsInfo: true,
+            riskAssessment:
+              "Calls SAP via RFC/BAPI with hard-coded function modules. Interface contracts are undocumented, so the breakage surface is unknown until cutover.",
+            outcomeImpact:
+              "Order intake and fulfillment depend on these calls. Undocumented contracts make this a top migration risk.",
+          },
+          {
+            id: "dep-ftp-dotnet",
+            from: "FTP Server",
+            to: "Custom .NET APIs",
+            connection: "File-based trigger",
+            risk: "medium",
+            needsInfo: true,
+            riskAssessment:
+              "A file-drop poll triggers downstream processing. Timing and retry behavior are not captured, so silent failures are possible.",
+            outcomeImpact:
+              "Nightly batch loads ride this path. Medium blast radius if file formats shift during migration.",
+          },
+          {
+            id: "dep-sap-mssql",
+            from: "SAP ERP",
+            to: "MS SQL Server",
+            connection: "ETL (nightly)",
+            risk: "low",
+            riskAssessment:
+              "Nightly ETL extract into the reporting SQL Server. Read-only, well-documented job with clear ownership.",
+            outcomeImpact:
+              "Reporting only — no transactional impact. Can be re-pointed post-migration with minimal coordination.",
+          },
+          {
+            id: "dep-dotnet-oracle",
+            from: "Custom .NET APIs",
+            to: "Oracle Database",
+            connection: "JDBC/ODBC",
+            risk: "medium",
+            needsInfo: true,
+            riskAssessment:
+              "Direct JDBC/ODBC reads bypass the service layer. Connection strings and access scope are not fully inventoried.",
+            outcomeImpact:
+              "Several reports and integrations read here directly. Needs mapping before the Oracle cutover.",
+          },
+        ],
         contributorIds: ["anika-patel", "david-park"],
         findings: [
           {
@@ -543,6 +765,35 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
             contributorIds: [],
             updatedRelative: "8h ago",
           },
+          {
+            id: "tech-aws-dev-vpc",
+            title: "AWS dev VPC (vpc-0c4a7b)",
+            category: "Cloud Network",
+            version: "—",
+            location: "AWS · us-east-1",
+            status: "open",
+            aiSurfaced: true,
+            origin: "connector",
+            description:
+              "AWS connector found an existing dev VPC with 2 public + 4 private subnets across 3 AZs. Hosts a pilot EKS cluster and a Bastion. Useful as the landing-zone reference for the migration target.",
+            contributorIds: [],
+            updatedRelative: "12m ago",
+          },
+          {
+            id: "tech-aws-pilot-s3",
+            title: "Pilot S3 footprint (4 buckets)",
+            category: "Object Storage",
+            version: "—",
+            location: "AWS · us-east-1",
+            status: "open",
+            aiSurfaced: true,
+            origin: "connector",
+            description:
+              "Four buckets totalling 2.1 TB tagged Project=migration-pilot. Versioning on; default encryption set to SSE-S3. One bucket has cross-account access — flagged for review.",
+            severity: "attention",
+            contributorIds: [],
+            updatedRelative: "12m ago",
+          },
         ],
       },
       {
@@ -555,6 +806,43 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
           "Which datasets are business-critical for the cutover window?",
         dependencyCount: 8,
         dependenciesNeedInfo: 2,
+        dataFlows: [
+          {
+            id: "flow-sap-oracle",
+            from: "SAP ERP",
+            to: "Oracle DB (Customer Master)",
+            frequency: "Real-time",
+            method: "Direct DB write",
+            volume: "~2K writes/day",
+            sensitive: true,
+          },
+          {
+            id: "flow-oracle-sqlwh",
+            from: "Oracle DB",
+            to: "SQL Server Warehouse",
+            frequency: "Nightly",
+            method: "ETL (SSIS package)",
+            volume: "~500K rows/batch",
+          },
+          {
+            id: "flow-ftp-oracle",
+            from: "FTP Server",
+            to: "Oracle DB",
+            frequency: "Hourly",
+            method: "Batch file import",
+            volume: "~5K records/hour",
+            sensitive: true,
+          },
+          {
+            id: "flow-dotnet-docstore",
+            from: "Custom .NET APIs",
+            to: "Document Store",
+            frequency: "On-demand",
+            method: "File write (SMB)",
+            volume: "~200 files/day",
+            sensitive: true,
+          },
+        ],
         contributorIds: ["anika-patel", "sarah-chen"],
         findings: [
           {
@@ -602,6 +890,35 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         contributorIds: ["david-park", "sarah-chen"],
         findings: [
           {
+            id: "process-o2c",
+            title: "Order-to-Cash",
+            category: "Finance",
+            status: "open",
+            aiSurfaced: true,
+            severity: "attention",
+            description:
+              "End-to-end order fulfillment and revenue capture spanning SAP, Oracle, and the warehouse. Three manual steps drive most of the cycle-time risk.",
+            processThroughput: "~340/day",
+            processAvgDuration: "4.2 days avg",
+            processSteps: [
+              { name: "Customer places order", owner: "Customer", automation: "manual" },
+              { name: "Order entry in SAP", owner: "Sales team", duration: "15 min", automation: "manual" },
+              { name: "Credit check", owner: "Finance", duration: "2–8 hrs", automation: "manual", flagged: true },
+              { name: "Inventory allocation", owner: "SAP (automated)", duration: "< 1 min", automation: "automated" },
+              { name: "Shipping & logistics", owner: "Warehouse team", duration: "1–2 days", automation: "semi-auto" },
+              { name: "Invoice generation", owner: "Finance", duration: "1 day", automation: "manual", flagged: true },
+              { name: "Payment reconciliation", owner: "Accounts Receivable", duration: "2–3 days", automation: "manual", flagged: true },
+            ],
+            processIssues: [
+              "Credit check is entirely manual — no automated scoring",
+              "Invoice generation delayed by end-of-day batch processing",
+              "Payment reconciliation requires cross-referencing 3 systems manually",
+              "No real-time visibility into order status for customer service",
+            ],
+            contributorIds: ["sarah-chen"],
+            updatedRelative: "1d ago",
+          },
+          {
             id: "process-1",
             title: "Cutover runbook v1.2 finalized",
             status: "confirmed",
@@ -637,87 +954,189 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
         id: "people",
         label: "People",
         description:
-          "Key stakeholders, their stance on modernization, cloud skill level, and the systems they own.",
+          "Roles, on-call coverage, training, vendor relationships.",
         summary:
           "System ownership identified for primary platforms. Skill gaps in cloud and DevOps partially assessed. Organizational change readiness and stakeholder influence mapping still needed.",
-        aiPrompt:
-          "Who owns the legacy system? Do you have cloud expertise in-house?",
-        contributorIds: ["sarah-chen", "anika-patel"],
+        contributorIds: ["sarah-chen", "james-martin"],
+        skillGaps: [
+          {
+            id: "gap-azure",
+            skill: "Cloud Architecture (Azure)",
+            severity: "high",
+            current: 15,
+            target: 70,
+            remediation: {
+              approach: "Training + Hiring",
+              timeline: "5-6 months",
+              actions: [
+                "Azure Solutions Architect Expert certification for 2 leads",
+                "Engage Microsoft FastTrack for landing-zone design",
+                "Pair junior engineers with the cloud architect through cutover",
+                "Backfill one senior cloud hire to anchor the practice",
+              ],
+            },
+          },
+          {
+            id: "gap-k8s",
+            skill: "Kubernetes / Containers",
+            severity: "high",
+            current: 8,
+            target: 60,
+            remediation: {
+              approach: "Training + Partnering",
+              timeline: "4-5 months",
+              actions: [
+                "CKA (Certified Kubernetes Administrator) training for 2 ops engineers",
+                "Partner with managed Kubernetes provider for initial deployment",
+                "Start with AKS managed service to reduce operational complexity",
+                "Build internal container workshop with real project examples",
+              ],
+            },
+          },
+          {
+            id: "gap-cicd",
+            skill: "CI/CD & DevOps",
+            severity: "high",
+            current: 25,
+            target: 75,
+            remediation: {
+              approach: "Training + Tooling",
+              timeline: "3-4 months",
+              actions: [
+                "GitHub Actions / Azure DevOps pipeline training",
+                "Standardize on a single CI/CD toolchain across teams",
+                "Migrate two pilot services to automated pipelines first",
+              ],
+            },
+          },
+          {
+            id: "gap-iac",
+            skill: "Infrastructure as Code (Terraform)",
+            severity: "medium",
+            current: 30,
+            target: 65,
+            remediation: {
+              approach: "Training",
+              timeline: "2-3 months",
+              actions: [
+                "Hands-on Terraform workshop using the actual landing zone",
+                "Adopt a module registry and code-review gate for infra changes",
+              ],
+            },
+          },
+          {
+            id: "gap-observability",
+            skill: "Observability & Monitoring",
+            severity: "medium",
+            current: 40,
+            target: 70,
+          },
+        ],
         findings: [
           {
-            id: "people-sarah-chen",
-            title: "Sarah Chen",
-            stakeholderRole: "VP Data Engineering",
-            stakeholderDepartment: "Engineering",
-            stakeholderSkill: "Intermediate",
-            stakeholderStance: "Champion",
-            ownedSystems: ["SAP ERP", "Custom .NET APIs"],
-            status: "open",
+            id: "people-sara-chen",
+            title: "Sara Chen",
+            status: "confirmed",
             aiSurfaced: false,
             description:
               "Primary sponsor for modernization. Has Azure fundamentals certification. Key decision maker for technical direction.",
             contributorIds: ["sarah-chen"],
-            updatedRelative: "1d ago",
+            updatedRelative: "2d ago",
+            stakeholderRole: "VP Engineering",
+            stakeholderDepartment: "Engineering",
+            stakeholderSkill: "Intermediate",
+            stakeholderStance: "Champion",
+            ownedSystems: ["SAP ERP", "Custom .NET APIs"],
           },
           {
-            id: "people-james-rodriguez",
-            title: "James Rodriguez",
-            stakeholderRole: "DBA Lead",
-            stakeholderDepartment: "IT Operations",
-            stakeholderSkill: "Basic",
-            stakeholderStance: "Cautious",
-            ownedSystems: ["Oracle Database", "SQL Server"],
+            id: "people-james-martin",
+            title: "James Martin",
             status: "open",
             aiSurfaced: true,
             description:
-              "Owns the legacy database fleet. Needs upskilling on cloud-native data services before cutover. Concerned about downtime risk.",
-            contributorIds: ["james-rodriguez"],
-            updatedRelative: "2h ago",
+              "Owns the on-prem SAP estate. Has voiced concerns about the cutover window and the readiness of the AWS landing zone.",
+            contributorIds: ["james-martin"],
+            updatedRelative: "4h ago",
+            stakeholderRole: "VP Engineering",
+            stakeholderDepartment: "Engineering",
+            stakeholderSkill: "Intermediate",
+            stakeholderStance: "Resistant",
+            ownedSystems: ["SAP ERP", "Custom .NET APIs"],
           },
           {
-            id: "people-david-park",
-            title: "David Park",
-            stakeholderRole: "Cloud Architecture Lead",
-            stakeholderDepartment: "Engineering",
-            stakeholderSkill: "Advanced",
-            stakeholderStance: "Champion",
-            ownedSystems: ["AWS", "Azure"],
+            id: "people-sara-davis",
+            title: "Sara Davis",
             status: "open",
             aiSurfaced: false,
             description:
-              "Drives cloud strategy across adjacent outcomes. Already approved the equivalent migration coordinator pattern.",
-            contributorIds: ["david-park"],
-            updatedRelative: "4h ago",
+              "DBA lead. Maintains the Oracle 12c estate. Knows every stored procedure and trigger by name.",
+            contributorIds: [],
+            updatedRelative: "1d ago",
+            stakeholderRole: "DBA Lead",
+            stakeholderDepartment: "Data Platform",
+            stakeholderSkill: "Basic",
+            stakeholderStance: "Cautious",
+            ownedSystems: ["Oracle Database", "SQL Server"],
           },
           {
-            id: "people-maria-thompson",
-            title: "Maria Thompson",
-            stakeholderRole: "Security Engineer",
-            stakeholderDepartment: "Security",
+            id: "people-marcus-lee",
+            title: "Marcus Lee",
+            status: "open",
+            aiSurfaced: false,
+            description:
+              "Runs the integration platform. Owns IBM MQ and the middleware that bridges SAP to downstream systems.",
+            contributorIds: [],
+            updatedRelative: "3d ago",
+            stakeholderRole: "Integration Architect",
+            stakeholderDepartment: "Platform",
+            stakeholderSkill: "Advanced",
+            stakeholderStance: "Neutral",
+            ownedSystems: ["Middleware (IBM MQ)"],
+          },
+          {
+            id: "people-priya-shah",
+            title: "Priya Shah",
+            status: "open",
+            aiSurfaced: false,
+            description:
+              "Heads governance and compliance. Will own the encryption-at-rest sign-off for the new estate.",
+            contributorIds: [],
+            updatedRelative: "5d ago",
+            stakeholderRole: "Director of Governance",
+            stakeholderDepartment: "Risk & Compliance",
             stakeholderSkill: "Intermediate",
             stakeholderStance: "Cautious",
-            ownedSystems: ["Identity controls", "KMS"],
-            status: "open",
-            aiSurfaced: true,
-            description:
-              "Raised SOC 2 / encryption-at-rest gaps in Governance. Needs to be looped into the masking strategy decision.",
-            contributorIds: ["maria-thompson"],
-            updatedRelative: "30m ago",
+            ownedSystems: [],
           },
           {
-            id: "people-anika-patel",
-            title: "Anika Patel",
-            stakeholderRole: "Senior Data Engineer",
-            stakeholderDepartment: "Data",
-            stakeholderSkill: "Basic",
-            stakeholderStance: "Resistant",
-            ownedSystems: ["HR + Procurement schemas"],
+            id: "people-evan-okafor",
+            title: "Evan Okafor",
+            status: "open",
+            aiSurfaced: false,
+            description:
+              "Cloud platform engineering lead. Comfortable with AWS — built the prior landing-zone reference design.",
+            contributorIds: [],
+            updatedRelative: "6d ago",
+            stakeholderRole: "Cloud Platform Lead",
+            stakeholderDepartment: "Platform",
+            stakeholderSkill: "Advanced",
+            stakeholderStance: "Champion",
+            ownedSystems: [],
+          },
+          {
+            id: "people-ana-rodriguez",
+            title: "Ana Rodriguez",
             status: "open",
             aiSurfaced: true,
             description:
-              "Skeptical of timeline; flagged schema drift unresolved. Needs a clearer answer on partner support before getting on board.",
-            contributorIds: ["anika-patel"],
-            updatedRelative: "1h ago",
+              "Procurement lead for vendor management. Surface here because three of the migration vendors flow through her org.",
+            contributorIds: [],
+            updatedRelative: "8h ago",
+            stakeholderRole: "Procurement Lead",
+            stakeholderDepartment: "Finance",
+            stakeholderSkill: "None",
+            stakeholderStance: "Neutral",
+            ownedSystems: [],
           },
         ],
       },
@@ -731,6 +1150,108 @@ export const DISCOVERY_DATA: Record<string, OutcomeDiscovery> = {
           "Where does stated policy diverge from actual enforcement today?",
         dependencyCount: 6,
         dependenciesNeedInfo: 2,
+        governanceGaps: [
+          {
+            id: "govgap-access",
+            area: "Access Management",
+            severity: "high",
+            description:
+              "No automated access review process. Service accounts have non-expiring passwords. 18 inactive accounts not deprovisioned.",
+            impact:
+              "Increases risk of unauthorized access and fails SOC 2 access control requirements. Could block migration certification.",
+            recommendation:
+              "Implement automated access reviews on a 90-day cycle. Enforce password expiration on all service accounts. Deprovision inactive accounts immediately.",
+          },
+          {
+            id: "govgap-change",
+            area: "Change Management",
+            severity: "high",
+            description:
+              "15% of production changes bypass CAB review. No automated change tracking. Emergency change process is informal.",
+            impact:
+              "Creates audit trail gaps that will be flagged in the SOC 2 Type II audit. Increases risk of untracked production changes during migration.",
+            recommendation:
+              "Implement a mandatory change tracking system. Formalize the emergency change process with post-implementation reviews. Enforce the CAB approval workflow.",
+          },
+          {
+            id: "govgap-privacy",
+            area: "Data Privacy",
+            severity: "high",
+            description:
+              "PII not fully mapped across systems. Retention policy unenforced for transaction history. Cross-border transfer controls undefined.",
+            impact:
+              "GDPR exposure for EU customer data. Retention gaps surface in audits and raise breach liability during migration.",
+            recommendation:
+              "Map and classify PII across systems. Enforce retention on transaction history. Define cross-border transfer controls before cutover.",
+          },
+          {
+            id: "govgap-incident",
+            area: "Incident Response",
+            severity: "medium",
+            description:
+              "Incident response runbook last updated 18 months ago. No defined SLAs for sev-1 incidents. On-call rotation undocumented.",
+            impact:
+              "Slows breach response and fails SOC 2 incident-management criteria.",
+            recommendation:
+              "Refresh the IR runbook, define sev-1 SLAs, and document the on-call rotation.",
+          },
+        ],
+        complianceFrameworks: [
+          {
+            id: "cf-soc2",
+            name: "SOC 2 Type II",
+            scope: "All production systems",
+            controls: 64,
+            gaps: 12,
+            status: "partial",
+            notes:
+              "Last audit: 8 months ago. Key gaps in change-management logging, access-review cadence, and incident-response documentation. Cloud migration will require re-scoping.",
+          },
+          {
+            id: "cf-gdpr",
+            name: "GDPR",
+            scope: "Customer data (EU operations)",
+            controls: 42,
+            gaps: 8,
+            status: "partial",
+            notes:
+              "Data subject access requests handled manually. Retention enforcement incomplete for transaction history. Cross-border transfer mechanism needs review post-migration.",
+          },
+          {
+            id: "cf-pci",
+            name: "PCI DSS v4.0",
+            scope: "Payment processing systems",
+            controls: 78,
+            gaps: 23,
+            status: "non-compliant",
+            notes:
+              "Cardholder data environment not fully segmented. Quarterly scans lapsed. Requires remediation before any payment workload moves to cloud.",
+          },
+          {
+            id: "cf-iso",
+            name: "ISO 27001",
+            scope: "Information security management",
+            controls: 93,
+            gaps: 14,
+            status: "partial",
+            notes:
+              "ISMS documented but several controls lack current evidence. Risk assessment predates the cloud-migration scope and needs refreshing.",
+          },
+        ],
+        approvalGates: [
+          { id: "gate-arb", name: "Architecture Review Board", owner: "CTO Office", duration: "2-3 weeks", status: "Required" },
+          { id: "gate-sec", name: "Security Assessment", owner: "IT Security", duration: "1-2 weeks", status: "Required" },
+          { id: "gate-dpia", name: "Data Privacy Impact Assessment", owner: "Legal/Compliance", duration: "1-3 weeks", status: "Required" },
+          { id: "gate-budget", name: "Budget Approval", owner: "CFO / VP Finance", duration: "1-4 weeks", status: "Required" },
+          { id: "gate-cab", name: "Change Advisory Board", owner: "IT Operations", duration: "1 week", status: "Required" },
+        ],
+        auditFindings: [
+          { id: "af-1", finding: "No centralized audit trail for cross-system data access", source: "Internal Audit Q3", date: "2024-09", severity: "high" },
+          { id: "af-2", finding: "Service accounts with excessive privileges in Oracle DB", source: "Security Assessment", date: "2024-11", severity: "high" },
+          { id: "af-3", finding: "Change management logs missing for 3 production deployments", source: "SOC 2 Auditor", date: "2024-08", severity: "medium" },
+          { id: "af-4", finding: "Data retention policy not enforced for transaction history > 7 years", source: "GDPR Review", date: "2024-10", severity: "medium" },
+          { id: "af-5", finding: "Backup recovery test not performed in 14 months", source: "DR Assessment", date: "2024-07", severity: "high" },
+        ],
         contributorIds: ["maria-thompson", "sarah-chen"],
         findings: [
           {

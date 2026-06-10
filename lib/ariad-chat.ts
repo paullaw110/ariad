@@ -1,3 +1,4 @@
+import type { ChatActionCard } from "@/lib/ariad-chat-store";
 import { getDiscovery } from "@/lib/discovery";
 
 /** A question Ariad asks the user, with finite-answer chips that move the
@@ -15,6 +16,12 @@ export interface AriadChatSeed {
   /** Ariad's interview questions for this tab. Empty array → general tab,
    *  user can just chat. */
   questions: AriadQuestion[];
+  /** Optional CTA card shown under the intro (e.g. "Get a guided walkthrough
+   *  with AI Interview"). When set on a dim seed, the dim's questions only
+   *  render after the user clicks the CTA. */
+  startCard?: ChatActionCard;
+  /** When true, `questions` are gated behind the startCard CTA. */
+  gateQuestionsOnStart?: boolean;
 }
 
 interface BaseSeed {
@@ -134,84 +141,166 @@ const DIMENSION_QUESTIONS: Record<string, AriadQuestion[]> = {
   technology: [
     {
       id: "tech-openapi",
-      q: "Do the .NET APIs have an OpenAPI spec?",
-      answers: ["Yes", "No", "Partial"],
+      q: "Do the custom .NET APIs have an OpenAPI/Swagger spec we can use to generate the AWS API Gateway definitions?",
+      answers: ["All of them", "Some", "None"],
     },
     {
-      id: "tech-mq-docs",
-      q: "Is the IBM MQ broker documented (queues, subscribers)?",
-      answers: ["Yes", "No", "Unsure"],
+      id: "tech-runtime",
+      q: "Which .NET runtime are those APIs on? That decides rehost vs. replatform.",
+      answers: [".NET Framework", ".NET 6+", "Mixed"],
+    },
+    {
+      id: "tech-mq",
+      q: "Is the IBM MQ broker documented — queues, topics, subscribers — or do we need to trace it live?",
+      answers: ["Documented", "Partial", "Needs live tracing"],
     },
     {
       id: "tech-oracle-eos",
-      q: "Have you confirmed Oracle DB extended-support cutoff?",
-      answers: ["Confirmed Apr 2026", "Different date", "Don't know"],
+      q: "Oracle DB is on extended support to Apr 2026 — is that cutoff firm, or is there a paid extension?",
+      answers: ["Firm Apr 2026", "Paid extension", "Unconfirmed"],
+    },
+    {
+      id: "tech-integrations",
+      q: "Any integrations outside the AWS landing zone — partner feeds, third-party SaaS — we must preserve?",
+      answers: ["None", "A few", "Many"],
     },
   ],
   data: [
     {
       id: "data-warehouse-truth",
-      q: "Is the warehouse the source of truth for reporting today?",
-      answers: ["Yes", "No", "Partly"],
+      q: "Is the on-prem warehouse the single source of truth for reporting today?",
+      answers: ["Yes", "Partly", "No"],
     },
     {
       id: "data-pii",
-      q: "Does any of this data include PII or regulated fields?",
+      q: "Does the migrating data include PII or regulated fields that need masking in AWS?",
       answers: ["Yes", "No", "Need to check"],
     },
     {
       id: "data-volume",
-      q: "Roughly how much data are we moving?",
+      q: "Roughly how much data moves in the initial cutover?",
       answers: ["< 1 TB", "1–10 TB", "> 10 TB"],
+    },
+    {
+      id: "data-cdc",
+      q: "Can we run change-data-capture during cutover, or is a freeze window required?",
+      answers: ["CDC is fine", "Freeze window", "Unsure"],
+    },
+    {
+      id: "data-quality",
+      q: "Any known quality issues in the transactional sources?",
+      answers: ["Clean", "Minor", "Significant"],
     },
   ],
   process: [
     {
       id: "process-reconciliation",
-      q: "Is reconciliation done manually today?",
-      answers: ["Yes", "Partially automated", "Fully automated"],
+      q: "Is finance reconciliation done manually today?",
+      answers: ["Manual", "Partly automated", "Automated"],
     },
     {
       id: "process-handoffs",
       q: "Where's the friction — within teams or between teams?",
       answers: ["Within teams", "Between teams", "Both"],
     },
+    {
+      id: "process-volume",
+      q: "Daily transaction volume through the affected workflow?",
+      answers: ["< 1k", "1k–10k", "> 10k"],
+    },
+    {
+      id: "process-sla",
+      q: "Is there a hard SLA the migrated process must keep meeting?",
+      answers: ["Yes", "Soft target", "None"],
+    },
+    {
+      id: "process-owner",
+      q: "Is there a named approver who signs off a completed reconciliation run?",
+      answers: ["Named", "Shared", "None"],
+    },
   ],
   people: [
     {
       id: "people-abap",
-      q: "How many engineers on staff know SAP ABAP?",
+      q: "How many on-staff engineers know SAP ABAP? We'll need them during the dual-run.",
       answers: ["< 5", "5–15", "> 15"],
     },
     {
-      id: "people-lead",
-      q: "Do you have a named transformation lead?",
-      answers: ["Yes", "No", "Acting only"],
+      id: "people-aws",
+      q: "Do we have AWS-certified engineers in-house, or do we need partner/contract help?",
+      answers: ["In-house", "Need partner", "Mixed"],
     },
     {
-      id: "people-skills-gap",
+      id: "people-lead",
+      q: "Is there a named transformation lead accountable for this outcome?",
+      answers: ["Yes", "Acting only", "No"],
+    },
+    {
+      id: "people-gap",
       q: "Where's the biggest skill gap?",
       answers: ["Platform", "Data", "Process", "None obvious"],
+    },
+    {
+      id: "people-change",
+      q: "How ready is the org for the change — appetite for new tooling and process?",
+      answers: ["High", "Mixed", "Resistant"],
     },
   ],
   governance: [
     {
       id: "gov-residency",
-      q: "Are you bound by data-residency rules?",
-      answers: ["Yes", "No", "Some regions"],
+      q: "Are we bound by data-residency rules that constrain the AWS region choice?",
+      answers: ["Yes", "Some regions", "No"],
     },
     {
       id: "gov-change-control",
-      q: "Is change-control formalized today?",
-      answers: ["Yes", "Informal", "Ad hoc"],
+      q: "Is change-control formalized today — CAB, approvals?",
+      answers: ["Formal", "Informal", "Ad hoc"],
     },
     {
       id: "gov-audit",
-      q: "Do you need an audit trail for this change?",
-      answers: ["Yes", "No", "Recommended"],
+      q: "Does this change need an auditable trail for SOX or regulatory review?",
+      answers: ["Required", "Recommended", "No"],
+    },
+    {
+      id: "gov-access",
+      q: "Is the production-access approval model for the new AWS environment defined?",
+      answers: ["Defined", "In progress", "Undefined"],
+    },
+    {
+      id: "gov-dr",
+      q: "Is there a required RPO/RTO the target must meet?",
+      answers: ["Defined", "Rough", "None"],
     },
   ],
 };
+
+/** Per-dimension line Ariad posts once the interview is fully answered. `{pct}`
+ *  is replaced with the live dimension confidence. */
+const DIMENSION_COMPLETION: Record<string, string> = {
+  technology:
+    "That's everything I needed on Technology. Confidence is up to {pct}% — I'll fold these into the migration plan.",
+  data: "Thanks — that closes out the Data interview. Confidence is now {pct}%.",
+  process:
+    "Got the full picture on Process. Confidence is up to {pct}% — the manual steps are where I'd focus automation.",
+  people:
+    "That covers the People dimension. Confidence is now {pct}% — staffing gaps are logged.",
+  governance:
+    "Governance interview complete. Confidence is up to {pct}% — constraints are captured.",
+};
+
+/** Conversational completion line for a finished dimension interview, or null
+ *  for non-dimension sections. */
+export function dimensionCompletionLine(
+  section: string,
+  confidence: number | null
+): string | null {
+  if (!section.startsWith("discovery.")) return null;
+  const dim = section.split(".")[1];
+  const tmpl = DIMENSION_COMPLETION[dim];
+  if (!tmpl) return null;
+  return tmpl.replace("{pct}", confidence != null ? String(confidence) : "—");
+}
 
 const DEFAULT_SEED: AriadChatSeed = {
   intro: "Ask me anything about this outcome.",
@@ -220,20 +309,38 @@ const DEFAULT_SEED: AriadChatSeed = {
 
 export function getAriadChatSeed(
   section: string,
-  opts?: { outcomeId?: string }
+  opts?: { outcomeId?: string; liveConfidence?: number | null }
 ): AriadChatSeed {
-  // Discovery dimensions get confidence-aware intros and AI-led questions
+  // Discovery dimensions get confidence-aware intros, a "Get a guided
+  // walkthrough" start card, and AI-led questions gated behind it.
   if (section.startsWith("discovery.")) {
     const dim = section.split(".")[1];
     const dimQuestions = DIMENSION_QUESTIONS[dim];
     if (dimQuestions) {
-      const confidence = computeDimensionConfidence(opts?.outcomeId, dim);
+      // Prefer the live in-session coverage (moves as answers land); fall back
+      // to the static findings-based estimate when state isn't available.
+      const confidence =
+        opts?.liveConfidence != null
+          ? opts.liveConfidence
+          : computeDimensionConfidence(opts?.outcomeId, dim);
       const dimLabel = capitalize(dim);
-      const intro =
+      const intro = `Let's dig into the ${dimLabel} dimension.${
         confidence != null
-          ? `I'm at ${confidence}% confidence on ${dimLabel}. To raise that, I'd want to know a few things — or you can just ask me anything.`
-          : `Let's dig into the ${dimLabel.toLowerCase()} dimension. I have a few questions that would help me raise confidence here.`;
-      return { intro, questions: dimQuestions };
+          ? ` I'm at ${confidence}% confidence here.`
+          : ""
+      }`;
+      return {
+        intro,
+        questions: dimQuestions,
+        gateQuestionsOnStart: true,
+        startCard: {
+          kind: "start-interview",
+          title: "Get a guided walkthrough with AI Interview",
+          body: `Ariad will walk you step by step through the ${dimLabel} Dimension`,
+          ctaLabel: "Start",
+          dimensionId: dim,
+        },
+      };
     }
   }
   return SEEDS[section] ?? DEFAULT_SEED;

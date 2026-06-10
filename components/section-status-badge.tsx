@@ -23,23 +23,22 @@ export function SectionStatusBadge({
       </span>
     );
   }
-  if (status.state === "awaiting_upstream" || status.state === "in_review") {
+  if (status.state === "in_review") {
     return (
       <span
         className={cn(
           "inline-flex items-center justify-center rounded-full bg-muted text-muted-foreground",
           size === "sm" ? "size-4" : "size-5"
         )}
-        aria-label={
-          status.state === "in_review" ? "In review" : "Awaiting upstream"
-        }
-        title={
-          status.state === "in_review" ? "In review" : "Awaiting upstream"
-        }
+        aria-label="In review"
+        title="In review"
       >
         <Lock className={size === "sm" ? "size-2.5" : "size-3"} />
       </span>
     );
+  }
+  if (status.state === "awaiting_upstream") {
+    return null;
   }
   if (status.state === "needs_you") {
     return (

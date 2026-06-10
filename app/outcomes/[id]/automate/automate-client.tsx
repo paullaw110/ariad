@@ -7,6 +7,7 @@ import {
   ApprovalBatchBar,
   summarizeApprovalStates,
 } from "@/components/approval-batch-bar";
+import { AutomateTargetArchitecture } from "@/components/automate-target-architecture";
 import { RecommendationCard } from "@/components/recommendation-card";
 import type { ApprovalState } from "@/lib/approval";
 import {
@@ -116,6 +117,8 @@ export function AutomateClient({
 
   return (
     <div className="flex flex-col gap-4">
+      <AutomateTargetArchitecture plan={plan} />
+
       <section className="grid grid-cols-1 gap-3 md:grid-cols-6">
         <div className="rounded-lg border border-card-border bg-card p-4 md:col-span-2">
           <p className="text-[10px] uppercase tracking-wide text-muted-foreground">

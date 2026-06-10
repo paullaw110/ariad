@@ -1,21 +1,34 @@
 "use client";
 
-import { Bot, Check, Link2, Sparkles, X } from "lucide-react";
+import {
+  Activity,
+  Bot,
+  Check,
+  Flag,
+  Link2,
+  Quote,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+  X,
+  Zap,
+} from "lucide-react";
 
+import { downstreamSectionsForPatch, type DownstreamPhase } from "@/lib/correction-impact";
 import type { CorrectionEvent, FindingPatch } from "@/lib/discovery";
 import { useDiscoveryState } from "@/lib/discovery-state";
+import { scrollToFinding } from "@/lib/scroll-helpers";
 import { cn } from "@/lib/utils";
 
-function scrollToFinding(findingId: string) {
-  if (typeof document === "undefined") return;
-  const el = document.querySelector(`[data-finding="${findingId}"]`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: "center" });
-  el.classList.add("ring-2", "ring-primary/60");
-  setTimeout(() => {
-    el.classList.remove("ring-2", "ring-primary/60");
-  }, 1600);
-}
+const PHASE_ICON: Record<
+  DownstreamPhase,
+  React.ComponentType<{ className?: string }>
+> = {
+  orchestrate: Workflow,
+  automate: Activity,
+  testing: ShieldCheck,
+  plan: Flag,
+};
 
 const FIELD_LABELS: Record<keyof FindingPatch, string> = {
   title: "title",
@@ -144,6 +157,20 @@ function CorrectionBubble({
             </>
           )}
         </p>
+        {event.userFeedback ? (
+          <blockquote className="mt-1.5 flex items-start gap-1.5 border-l-2 border-primary/40 bg-background/40 px-2 py-1">
+            <Quote className="mt-0.5 size-3 shrink-0 text-primary/60" />
+            <p className="text-[11px] italic leading-snug text-foreground/80">
+              &ldquo;{event.userFeedback}&rdquo;
+              {event.byStakeholderName ? (
+                <span className="not-italic text-muted-foreground/80">
+                  {" "}
+                  — {event.byStakeholderName}
+                </span>
+              ) : null}
+            </p>
+          </blockquote>
+        ) : null}
         {changedFields.length > 0 ? (
           <ul className="mt-1.5 flex flex-col gap-0.5">
             {changedFields.map((key) => (
@@ -268,6 +295,45 @@ function CorrectionBubble({
             </ul>
           </div>
         ) : null}
+
+        {/* Downstream sections — phases that consume this finding and would
+            re-validate / regenerate. Computed from the patch. */}
+        {(event.status === "applied" || event.status === "approved") &&
+        (() => {
+          const downstream = downstreamSectionsForPatch(event.patch);
+          if (downstream.length === 0) return null;
+          return (
+            <div className="mt-2 flex flex-col gap-1.5 rounded-md border border-success/25 bg-success/[0.04] px-2.5 py-2">
+              <p className="text-[10px] leading-snug text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-medium text-success/90">
+                  <Zap className="size-2.5" />
+                  {downstream.length} downstream section
+                  {downstream.length === 1 ? "" : "s"}
+                </span>{" "}
+                queued to re-validate.
+              </p>
+              <ul className="flex flex-col gap-0.5">
+                {downstream.map((s) => {
+                  const Icon = PHASE_ICON[s.phase];
+                  return (
+                    <li
+                      key={s.phase + s.label}
+                      className="flex items-start gap-1.5 text-[10px] leading-snug text-muted-foreground"
+                    >
+                      <Icon className="mt-0.5 size-3 shrink-0 text-success/80" />
+                      <span>
+                        <span className="font-medium text-foreground/80">
+                          {s.label}
+                        </span>{" "}
+                        — {s.reason}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })()}
       </div>
       <span className="shrink-0 self-center text-[9px] uppercase tracking-wide text-muted-foreground/70">
         {event.atRelative}

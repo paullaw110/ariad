@@ -341,8 +341,23 @@ const BASE_CONNECTORS: Connector[] = [
   },
 ];
 
+// For the enterprise-data-migration outcome, AWS is pre-synced so the
+// Technology dim's "Recommended vs all" sources strip lights up immediately
+// (Tiago's prototype framing — he's running the AWS connector against this
+// outcome's account).
+const EDM_CONNECTORS: Connector[] = BASE_CONNECTORS.map((c) =>
+  c.vendor === "AWS"
+    ? {
+        ...c,
+        status: "synced" as ConnectorStatus,
+        lastSyncRelative: "12m ago",
+        recordsIngestedLastRun: 184,
+      }
+    : c
+);
+
 export const CONNECTORS: Record<string, Connector[]> = {
-  "enterprise-data-migration": BASE_CONNECTORS,
+  "enterprise-data-migration": EDM_CONNECTORS,
 };
 
 export function getConnectors(outcomeId: string): Connector[] {

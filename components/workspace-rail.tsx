@@ -19,6 +19,8 @@ import {
 import { useState } from "react";
 
 import { SectionStatusBadge } from "@/components/section-status-badge";
+import { useEffectivePhasesApproved } from "@/lib/feedback-threads-store";
+import { getOutcome } from "@/lib/outcomes";
 import { getSectionStatus } from "@/lib/outcome-status";
 import { DISCOVERY_DIMENSIONS } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
@@ -158,8 +160,10 @@ function RailStatus({
   sectionId: string;
   size?: "default" | "sm";
 }) {
+  const serverValue = getOutcome(outcomeId)?.phasesApproved ?? 0;
+  const phasesApproved = useEffectivePhasesApproved(outcomeId, serverValue);
   if (!outcomeId) return null;
-  const status = getSectionStatus(outcomeId, sectionId);
+  const status = getSectionStatus(outcomeId, sectionId, phasesApproved);
   if (status.state === "ready") return null;
   return <SectionStatusBadge status={status} size={size} />;
 }

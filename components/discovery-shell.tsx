@@ -6,11 +6,13 @@ import type { CRFinding } from "@/lib/cr-findings";
 import type { DiscoveryDimension } from "@/lib/discovery";
 
 export function DiscoveryShell({
+  outcomeId,
   initialConnectors,
   initialDimensions,
   initialCrFindings,
   children,
 }: {
+  outcomeId: string;
   initialConnectors: Connector[];
   initialDimensions: DiscoveryDimension[];
   initialCrFindings: CRFinding[];
@@ -18,6 +20,7 @@ export function DiscoveryShell({
 }) {
   return (
     <DiscoveryStateProvider
+      outcomeId={outcomeId}
       initialConnectors={initialConnectors}
       initialDimensions={initialDimensions}
       initialCrFindings={initialCrFindings}

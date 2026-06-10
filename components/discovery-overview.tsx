@@ -6,6 +6,7 @@ import { ConnectorHealthStrip } from "@/components/connector-health-strip";
 import { DimensionOverviewCard } from "@/components/dimension-overview-card";
 import { DiscoveryNeedsYouCta } from "@/components/discovery-needs-you-cta";
 import { GapSnapshot } from "@/components/gap-snapshot";
+import { PageHeader } from "@/components/page-header";
 import { useDiscoveryState } from "@/lib/discovery-state";
 
 export function DiscoveryOverview({
@@ -59,22 +60,17 @@ export function DiscoveryOverview({
 function Header({ outcomeId }: { outcomeId: string }) {
   return (
     <>
-      <header className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Discovery</h1>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              Baseline the client&apos;s current state across the five fixed
-              dimensions. Sources feed findings; gap emerges from the deltas.
-            </p>
-          </div>
+      <PageHeader
+        title="Discovery"
+        description="Baseline the client's current state across the five fixed dimensions. Sources feed findings; gap emerges from the deltas."
+        actions={
           <div className="flex items-center gap-2 rounded-lg border border-card-border bg-card px-3 py-2 text-xs">
             <Sparkles className="size-3.5 text-primary" />
             <span className="text-muted-foreground">Ariad</span>
             <span className="text-foreground">Active</span>
           </div>
-        </div>
-      </header>
+        }
+      />
       <DiscoveryNeedsYouCta outcomeId={outcomeId} />
     </>
   );

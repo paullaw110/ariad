@@ -1,22 +1,23 @@
 "use client";
 
 import { useMemo } from "react";
-import { AlertTriangle, Building2, Database, GitBranch, ShieldCheck, Users as UsersIcon } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  Building2,
+  Database,
+  GitBranch,
+  ShieldCheck,
+  Users as UsersIcon,
+  Workflow,
+} from "lucide-react";
 
-import {
-  ApprovalBatchBar,
-  summarizeApprovalStates,
-} from "@/components/approval-batch-bar";
-import { ApprovalTriplet } from "@/components/approval-triplet";
-import { InlineFeedbackThread } from "@/components/inline-feedback-thread";
-import type { ApprovalState } from "@/lib/approval";
-import {
-  useAllLiveThreads,
-  useFeedbackThreadActions,
-  useThread,
-  type ThreadSeed,
-} from "@/lib/feedback-threads-store";
 import type { GapRow, OutcomeGap, ScopeItem, Severity } from "@/lib/gap";
+import {
+  getOrchestratePlan,
+  type AgentKind,
+  type OrchestrateAgent,
+} from "@/lib/recommendations";
 import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
 
@@ -42,49 +43,56 @@ const SEVERITY_STYLE: Record<Severity, string> = {
   low: "bg-muted text-muted-foreground",
 };
 
-export function GapPanel({ gap }: { gap: OutcomeGap }) {
-  const liveThreads = useAllLiveThreads();
-  const actions = useFeedbackThreadActions();
+const KIND_META: Record<
+  AgentKind,
+  {
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    tone: string;
+    accent: string;
+    bg: string;
+    border: string;
+  }
+> = {
+  agent: {
+    label: "Agent",
+    icon: Bot,
+    tone: "text-primary",
+    accent: "text-primary",
+    bg: "bg-primary/5",
+    border: "border-primary/30",
+  },
+  workflow: {
+    label: "Agentic Workflow",
+    icon: Workflow,
+    tone: "text-success",
+    accent: "text-success",
+    bg: "bg-success/5",
+    border: "border-success/30",
+  },
+  team: {
+    label: "Agent Team",
+    icon: UsersIcon,
+    tone: "text-warning",
+    accent: "text-warning",
+    bg: "bg-warning/5",
+    border: "border-warning/30",
+  },
+};
 
-  const liveByItem = useMemo(() => {
-    const m = new Map<string, ApprovalState>();
-    for (const t of liveThreads) m.set(t.itemId, t.state);
+export function GapPanel({
+  gap,
+  outcomeId,
+}: {
+  gap: OutcomeGap;
+  outcomeId: string;
+}) {
+  const agentsById = useMemo(() => {
+    const plan = getOrchestratePlan(outcomeId);
+    const m = new Map<string, OrchestrateAgent>();
+    for (const a of plan?.agents ?? []) m.set(a.id, a);
     return m;
-  }, [liveThreads]);
-
-  const combinedStates = useMemo(
-    () => [
-      ...gap.rows.map((r) => liveByItem.get(r.id) ?? r.approval),
-      ...gap.scopeItems.map((s) => liveByItem.get(s.id) ?? s.approval),
-    ],
-    [gap.rows, gap.scopeItems, liveByItem]
-  );
-  const counts = summarizeApprovalStates(combinedStates);
-
-  function approveAllPending() {
-    for (const r of gap.rows) {
-      if ((liveByItem.get(r.id) ?? r.approval) === "pending") {
-        actions.setState(r.id, "approved");
-      }
-    }
-    for (const s of gap.scopeItems) {
-      if ((liveByItem.get(s.id) ?? s.approval) === "pending") {
-        actions.setState(s.id, "approved");
-      }
-    }
-  }
-  function rejectAllPending() {
-    for (const r of gap.rows) {
-      if ((liveByItem.get(r.id) ?? r.approval) === "pending") {
-        actions.setState(r.id, "rejected");
-      }
-    }
-    for (const s of gap.scopeItems) {
-      if ((liveByItem.get(s.id) ?? s.approval) === "pending") {
-        actions.setState(s.id, "rejected");
-      }
-    }
-  }
+  }, [outcomeId]);
 
   const rowsByDimension = useMemo(() => {
     const map = new Map<DimensionId, GapRow[]>();
@@ -98,13 +106,6 @@ export function GapPanel({ gap }: { gap: OutcomeGap }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <ApprovalBatchBar
-        counts={counts}
-        label="gap items"
-        onApproveAll={approveAllPending}
-        onRejectAll={rejectAllPending}
-      />
-
       <section className="grid grid-cols-1 gap-3 md:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-lg border border-card-border bg-card p-4 md:col-span-1 lg:col-span-2">
           <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Overall gap</p>
@@ -184,9 +185,12 @@ export function GapPanel({ gap }: { gap: OutcomeGap }) {
               </span>
             </header>
             <ul className="flex flex-col divide-y divide-border">
-              {rows.map((r) => (
-                <GapRowItem key={r.id} row={r} />
-              ))}
+              {rows.map((r) => {
+                const agent = r.recommendationAgentId
+                  ? agentsById.get(r.recommendationAgentId)
+                  : undefined;
+                return <GapRowItem key={r.id} row={r} agent={agent} />;
+              })}
             </ul>
           </section>
         );
@@ -226,36 +230,25 @@ export function GapPanel({ gap }: { gap: OutcomeGap }) {
         </header>
 
         {gap.scopeItems.map((s) => (
-          <ControlledScopeCard key={s.id} item={s} />
+          <ScopeCard key={s.id} item={s} />
         ))}
       </section>
     </div>
   );
 }
 
-function GapRowItem({ row }: { row: GapRow }) {
-  const seed: ThreadSeed = {
-    itemId: row.id,
-    anchor: "discovery.gap.row",
-    summary: row.area,
-    currentValue: row.currentState,
-    proposedValue: row.targetState,
-    section: `discovery.${row.dimension}`,
-    targetStep: "discovery",
-    targetStepLabel: `Discovery → ${row.dimension.charAt(0).toUpperCase() + row.dimension.slice(1)}`,
-    targetSection: row.area,
-  };
-  const thread = useThread(seed, row.approval);
-
+function GapRowItem({
+  row,
+  agent,
+}: {
+  row: GapRow;
+  agent: OrchestrateAgent | undefined;
+}) {
   return (
     <li
       id={`thread-${row.id}`}
       data-thread-id={row.id}
-      data-approval={thread.state}
-      className={cn(
-        "flex flex-col gap-3 px-4 py-3 scroll-mt-32",
-        thread.state === "rejected" && "opacity-60"
-      )}
+      className="flex flex-col gap-3 px-4 py-3 scroll-mt-32"
     >
       <header className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -291,56 +284,49 @@ function GapRowItem({ row }: { row: GapRow }) {
           </p>
         </div>
       </div>
-      <div className="flex items-center justify-end">
-        <ApprovalTriplet
-          state={thread.state}
-          isOpen={thread.isOpen}
-          size="sm"
-          onApprove={() => thread.setState("approved")}
-          onReject={() => thread.setState("rejected")}
-          onFeedback={() => thread.toggle()}
-        />
-      </div>
-      {thread.isOpen ? (
-        <InlineFeedbackThread seed={seed} fallbackApproval={row.approval} />
-      ) : null}
+      {agent ? <RecommendationCard agent={agent} /> : null}
     </li>
   );
 }
 
-function ControlledScopeCard({ item }: { item: ScopeItem }) {
+function RecommendationCard({ agent }: { agent: OrchestrateAgent }) {
+  const meta = KIND_META[agent.kind];
+  const Icon = meta.icon;
+  return (
+    <div
+      className={cn(
+        "flex items-start gap-3 rounded-lg border p-3",
+        meta.border,
+        meta.bg
+      )}
+    >
+      <div className={cn("flex w-32 shrink-0 flex-col items-start gap-1", meta.tone)}>
+        <Icon className="size-4" />
+        <span className="text-[10px] font-semibold uppercase tracking-wider">
+          {meta.label}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <p className={cn("text-sm font-semibold", meta.accent)}>{agent.name}</p>
+        <p className="text-xs leading-relaxed text-foreground/80">
+          {agent.description}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function ScopeCard({ item }: { item: ScopeItem }) {
   const dimensionLabel = item.dimension.charAt(0).toUpperCase() + item.dimension.slice(1);
-  const seed: ThreadSeed = {
-    itemId: item.id,
-    anchor: "discovery.gap.scope",
-    summary: item.title,
-    currentValue: item.summary,
-    proposedValue: item.whyNeeded,
-    section: `discovery.${item.dimension}`,
-    targetStep: "discovery",
-    targetStepLabel: `Discovery → Scope · ${dimensionLabel}`,
-    targetSection: item.title,
-  };
-  const thread = useThread(seed, item.approval);
-  const state = thread.state;
 
   return (
     <article
       id={`thread-${item.id}`}
       data-scope={item.id}
       data-thread-id={item.id}
-      data-approval={state}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-card p-5 transition-colors scroll-mt-32",
-        state === "approved"
-          ? "border-success/30"
-          : state === "rejected"
-          ? "border-destructive/30 opacity-60"
-          : state === "in_thread"
-          ? "border-primary/30"
-          : item.exceedsScope
-          ? "border-warning/30"
-          : "border-card-border"
+        "flex flex-col gap-3 rounded-xl border bg-card p-5 scroll-mt-32",
+        item.exceedsScope ? "border-warning/30" : "border-card-border"
       )}
     >
       <header className="flex flex-wrap items-center gap-2">
@@ -378,21 +364,6 @@ function ControlledScopeCard({ item }: { item: ScopeItem }) {
         )}
         <SectionBlock title="If not included" body={item.ifNotIncluded} tone="destructive" />
       </div>
-
-      <footer className="flex items-center justify-end gap-3 border-t border-border pt-3">
-        <ApprovalTriplet
-          state={state}
-          isOpen={thread.isOpen}
-          size="sm"
-          onApprove={() => thread.setState("approved")}
-          onReject={() => thread.setState("rejected")}
-          onFeedback={() => thread.toggle()}
-        />
-      </footer>
-
-      {thread.isOpen ? (
-        <InlineFeedbackThread seed={seed} fallbackApproval={item.approval} />
-      ) : null}
     </article>
   );
 }

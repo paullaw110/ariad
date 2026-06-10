@@ -31,6 +31,11 @@ const ORIGIN_STYLE: Record<
     Icon: Bot,
     className: "bg-primary/15 text-primary",
   },
+  "ai-corrected": {
+    label: "AI · corrected",
+    Icon: Bot,
+    className: "bg-primary/15 text-primary",
+  },
   human: {
     label: "Human",
     Icon: User,

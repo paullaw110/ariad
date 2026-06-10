@@ -1,14 +1,17 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Plug } from "lucide-react";
 
-import { ApprovalCard } from "@/components/approval-card";
+import { LiveApprovalCard } from "@/components/live-approval-card";
+import { DimensionAskTeamButton } from "@/components/dimension-ask-team-button";
 import { DimensionBody } from "@/components/dimension-body";
-import { DimensionConnectorBadges } from "@/components/dimension-connector-badges";
+import {
+  DimensionAskAriadButton,
+  DimensionThreadsPill,
+} from "@/components/dimension-rail-actions";
+import { DimensionSourcesStrip } from "@/components/dimension-sources-strip";
+import { PageHeader } from "@/components/page-header";
 import { getCollaboration } from "@/lib/collaboration";
 import { getDimension } from "@/lib/discovery";
 import { getOutcome } from "@/lib/outcomes";
-import { getSectionStatus } from "@/lib/outcome-status";
 import { DISCOVERY_DIMENSIONS, type DimensionId } from "@/lib/section-state";
 
 export default async function DimensionPage({
@@ -27,23 +30,20 @@ export default async function DimensionPage({
   const data = getDimension(id, dimension as DimensionId);
   const collab = getCollaboration(id);
   const stakeholders = collab?.stakeholders ?? [];
-  const status = getSectionStatus(id, `discovery.${dimension}`);
+  // Pending feedback items for this dim — feeds the "N open threads" pill.
+  const seededFeedbackIds = (collab?.feedback ?? [])
+    .filter(
+      (f) => f.status === "pending" && f.section === `discovery.${dimension}`
+    )
+    .map((f) => f.id);
 
   if (!data) {
     return (
       <div className="flex flex-col gap-6">
-        <header>
-          <Link
-            href={`/outcomes/${id}/discovery`}
-            className="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ArrowLeft className="size-3" />
-            Discovery
-          </Link>
-          <h1 className="mt-3 text-2xl font-bold tracking-tight capitalize">
-            {dimension}
-          </h1>
-        </header>
+        <PageHeader
+          breadcrumb={{ href: `/outcomes/${id}/discovery`, label: "Discovery" }}
+          title={dimension.charAt(0).toUpperCase() + dimension.slice(1)}
+        />
         <p className="text-sm text-muted-foreground">
           Discovery has not been started for this dimension yet.
         </p>
@@ -53,40 +53,36 @@ export default async function DimensionPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <ApprovalCard status={status} sectionLabel={data.label} />
+      <LiveApprovalCard outcomeId={id} phaseId="discovery" />
 
-      <header className="flex flex-col gap-3">
-        <Link
-          href={`/outcomes/${id}/discovery`}
-          className="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="size-3" />
-          Discovery
-        </Link>
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">{data.label}</h1>
-            <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-              {data.description}
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wide text-muted-foreground/70">
-            <Plug className="size-3" />
-            Sources
-          </span>
-          <DimensionConnectorBadges dimensionId={data.id} />
-          <Link
-            href={`/outcomes/${id}/discovery/connectors`}
-            className="inline-flex items-center gap-1 rounded-full border border-card-border bg-card/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            Configure sources
-          </Link>
-        </div>
-      </header>
+      <div className="flex flex-col gap-3">
+        <PageHeader
+          breadcrumb={{ href: `/outcomes/${id}/discovery`, label: "Discovery" }}
+          title={data.label}
+          description={data.description}
+          actions={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DimensionThreadsPill
+                dimensionId={data.id}
+                seededFeedbackIds={seededFeedbackIds}
+              />
+              <DimensionAskAriadButton dimensionLabel={data.label} />
+              <DimensionAskTeamButton
+                outcomeId={id}
+                dimensionId={data.id}
+                dimensionLabel={data.label}
+              />
+            </div>
+          }
+        />
+        <DimensionSourcesStrip outcomeId={id} dimensionId={data.id} />
+      </div>
 
-      <DimensionBody dimension={data} stakeholders={stakeholders} />
+      <DimensionBody
+        outcomeId={id}
+        dimension={data}
+        stakeholders={stakeholders}
+      />
     </div>
   );
 }

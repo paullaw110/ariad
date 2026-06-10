@@ -17,7 +17,13 @@ import { DISCOVERY_DIMENSIONS, type DimensionId } from "@/lib/section-state";
  * the user syncs connectors and confirms findings; row/scope copy stays from
  * the seed (those are editorial assertions, not derivable).
  */
-export function LiveGapPanel({ seed }: { seed: OutcomeGap }) {
+export function LiveGapPanel({
+  seed,
+  outcomeId,
+}: {
+  seed: OutcomeGap;
+  outcomeId: string;
+}) {
   const state = useDiscoveryState();
 
   const live = useMemo<OutcomeGap>(() => {
@@ -37,5 +43,5 @@ export function LiveGapPanel({ seed }: { seed: OutcomeGap }) {
     };
   }, [seed, state]);
 
-  return <GapPanel gap={live} />;
+  return <GapPanel gap={live} outcomeId={outcomeId} />;
 }

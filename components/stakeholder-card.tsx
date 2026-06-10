@@ -1,34 +1,33 @@
 "use client";
 
-import { useState } from "react";
 import {
   Award,
-  Briefcase,
   Check,
-  GraduationCap,
   MessageSquare,
-  ShieldOff,
-  Sprout,
   ThumbsDown,
   User,
   X,
 } from "lucide-react";
 
+import { FindingExpandedDetail } from "@/components/finding-expanded-detail";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import type { Stakeholder } from "@/lib/collaboration";
 import type {
   DiscoveryFinding,
   StakeholderSkillLevel,
   StakeholderStance,
 } from "@/lib/discovery";
+import { useFindingHistory } from "@/lib/use-finding-history";
+import type { DimensionId } from "@/lib/section-state";
 import { cn } from "@/lib/utils";
 
 import type { Confirmation } from "./dimension-findings-list";
 
 const SKILL_TONE: Record<StakeholderSkillLevel, string> = {
-  None: "border-destructive/40 bg-destructive/10 text-destructive",
-  Basic: "border-warning/40 bg-warning/10 text-warning",
-  Intermediate: "border-card-border bg-muted text-foreground",
-  Advanced: "border-success/40 bg-success/10 text-success",
+  None: "bg-destructive/15 text-destructive",
+  Basic: "bg-warning/15 text-warning",
+  Intermediate: "bg-accent text-accent-foreground",
+  Advanced: "bg-success/15 text-success",
 };
 
 const STANCE_META: Record<
@@ -41,46 +40,58 @@ const STANCE_META: Record<
 > = {
   Champion: {
     label: "Champion",
-    className: "border-success/40 bg-success/10 text-success",
+    className: "bg-success/15 text-success",
     Icon: Award,
   },
   Cautious: {
     label: "Cautious",
-    className: "border-warning/40 bg-warning/10 text-warning",
-    Icon: Sprout,
+    className: "bg-warning/15 text-warning",
+    Icon: User,
   },
   Neutral: {
     label: "Neutral",
-    className: "border-card-border bg-muted text-muted-foreground",
+    className: "bg-accent text-accent-foreground",
     Icon: User,
   },
   Resistant: {
     label: "Resistant",
-    className: "border-destructive/40 bg-destructive/10 text-destructive",
+    className: "bg-destructive/15 text-destructive",
     Icon: ThumbsDown,
   },
 };
 
 export function StakeholderCard({
   finding,
+  stakeholders,
+  dimensionId,
+  dimensionLabel,
   status,
-  feedback,
   onStatusChange,
-  onFeedbackChange,
+  expanded,
+  onToggle,
+  autoOpenComments,
+  onOpenComments,
 }: {
   finding: DiscoveryFinding;
+  stakeholders: Stakeholder[];
+  dimensionId: DimensionId;
+  dimensionLabel: string;
   status: Confirmation;
-  feedback: string;
   onStatusChange: (next: Confirmation) => void;
-  onFeedbackChange: (body: string) => void;
+  expanded: boolean;
+  onToggle: () => void;
+  autoOpenComments: boolean;
+  onOpenComments: () => void;
 }) {
-  const [showFeedback, setShowFeedback] = useState(false);
+  const history = useFindingHistory(finding.id);
+  const contributors = stakeholders.filter((s) =>
+    finding.contributorIds.includes(s.id)
+  );
   const isConfirmed = status === "confirmed";
   const isRejected = status === "rejected";
 
   const skill = finding.stakeholderSkill;
   const stance = finding.stakeholderStance;
-  const StanceIcon = stance ? STANCE_META[stance].Icon : null;
 
   const initials = finding.title
     .split(" ")
@@ -88,192 +99,208 @@ export function StakeholderCard({
     .join("")
     .slice(0, 2);
 
+  function onRowClick(e: React.MouseEvent<HTMLElement>) {
+    const target = e.target as HTMLElement;
+    if (target.closest("button, input, textarea, select, a, label")) return;
+    if (expanded && !target.closest("[data-card-header]")) return;
+    onToggle();
+  }
+
+  // Collapsed-only comment entry, placed between Reject and Approve to match
+  // the product-wide Reject · Comment · Approve order.
+  const commentButton = !expanded ? (
+    <button
+      type="button"
+      onClick={onOpenComments}
+      title="Comment, tag a teammate, or start a thread on this person"
+      aria-label="Comment on this finding"
+      className={cn(
+        "inline-flex h-7 items-center gap-1.5 rounded-md border border-card-border bg-card/40 px-2.5 text-xs font-medium transition-colors hover:bg-accent hover:text-foreground",
+        history.pendingCorrections > 0 ? "text-warning" : "text-muted-foreground"
+      )}
+    >
+      <MessageSquare className="size-3.5" />
+      {history.total > 0 ? (
+        <span>
+          {history.total}
+          {history.pendingCorrections > 0 ? " · Pending" : ""}
+        </span>
+      ) : (
+        <span>Comment</span>
+      )}
+      {history.total > 0 && contributors[0] ? (
+        <Avatar size="sm" className="size-5">
+          <AvatarFallback
+            style={{ backgroundColor: `hsl(${contributors[0].avatarHue}, 35%, 30%)` }}
+            className="text-foreground text-[9px]"
+          >
+            {contributors[0].name
+              .split(" ")
+              .map((p) => p[0])
+              .join("")
+              .slice(0, 2)}
+          </AvatarFallback>
+        </Avatar>
+      ) : null}
+    </button>
+  ) : null;
+
   return (
     <article
       data-finding={finding.id}
       data-status={status}
       data-stakeholder={finding.title}
+      onClick={onRowClick}
       className={cn(
-        "flex flex-col gap-3 rounded-xl border bg-card p-5 transition-colors",
-        isConfirmed
+        "flex flex-col gap-3 rounded-lg border bg-card px-4 py-3 transition-colors",
+        !expanded ? "cursor-pointer hover:border-primary/30" : null,
+        expanded
+          ? "border-primary/40"
+          : isConfirmed
           ? "border-success/40"
           : isRejected
-          ? "border-destructive/30 opacity-60"
-          : stance === "Resistant"
-          ? "border-destructive/30"
-          : stance === "Cautious"
-          ? "border-warning/30"
+          ? "border-card-border opacity-60"
           : "border-card-border"
       )}
     >
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <Avatar size="sm" className="size-10">
-            <AvatarFallback className="text-sm">{initials}</AvatarFallback>
-          </Avatar>
-          <div className="flex min-w-0 flex-col">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <h3 className="text-base font-semibold leading-tight">
-                {finding.title}
-              </h3>
-              {finding.stakeholderRole ? (
-                <span className="text-xs text-muted-foreground">
-                  {finding.stakeholderRole}
-                </span>
-              ) : null}
-            </div>
-            {finding.stakeholderDepartment ? (
-              <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Briefcase className="size-3" />
-                {finding.stakeholderDepartment}
-              </p>
+      {/* Title row — clicking it (or anywhere on a collapsed card) expands. */}
+      <div
+        data-card-header
+        className="flex w-full items-start gap-2 text-left"
+      >
+        <Avatar className="size-8 shrink-0 rounded-full bg-muted">
+          <AvatarFallback className="bg-muted text-sm font-normal text-muted-foreground">
+            {initials}
+          </AvatarFallback>
+        </Avatar>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 items-baseline gap-1">
+            <span className="truncate text-sm font-medium text-foreground">
+              {finding.title}
+            </span>
+            {finding.stakeholderRole ? (
+              <span className="truncate text-xs text-muted-foreground">
+                {finding.stakeholderRole}
+              </span>
             ) : null}
           </div>
+          {finding.stakeholderDepartment ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {finding.stakeholderDepartment}
+            </span>
+          ) : null}
         </div>
-
         <div className="flex shrink-0 items-center gap-2">
           {skill ? (
             <span
               className={cn(
-                "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium",
+                "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
                 SKILL_TONE[skill]
               )}
               title="Cloud-readiness self-assessment"
             >
-              <GraduationCap className="size-3" />
               Cloud: {skill}
             </span>
           ) : null}
+          {/* Stance is the informational badge — keep it visible regardless
+              of confirm state. Status shows as a distinct circular marker
+              beside it rather than replacing it. */}
+          {stance ? (
+            <span
+              className={cn(
+                "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
+                STANCE_META[stance].className
+              )}
+            >
+              {STANCE_META[stance].label}
+            </span>
+          ) : null}
           {isConfirmed ? (
-            <StatusBadge
-              label="Confirmed"
-              className="border-success/40 bg-success/10 text-success"
-              icon={<Check className="size-3" />}
-            />
+            <span
+              title="Approved"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-success/15 text-success"
+            >
+              <Check className="size-2.5" />
+            </span>
           ) : isRejected ? (
-            <StatusBadge
-              label="Rejected"
-              className="border-destructive/40 bg-destructive/10 text-destructive"
-              icon={<X className="size-3" />}
-            />
-          ) : stance ? (
-            <StatusBadge
-              label={STANCE_META[stance].label}
-              className={STANCE_META[stance].className}
-              icon={
-                StanceIcon ? <StanceIcon className="size-3" /> : undefined
-              }
-            />
+            <span
+              title="Rejected"
+              className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-destructive/15 text-destructive"
+            >
+              <X className="size-2.5" />
+            </span>
           ) : null}
         </div>
-      </header>
+      </div>
 
-      {/* Body */}
-      <p className="rounded-lg border border-border bg-background/40 px-4 py-3 text-sm leading-relaxed text-foreground/90">
-        {finding.description}
-      </p>
+      {/* Description preview — always visible, single line. Full text +
+          owned systems live in the panel. */}
+      {finding.description ? (
+        <p className="line-clamp-1 text-xs leading-relaxed text-muted-foreground">
+          {finding.description}
+        </p>
+      ) : null}
 
-      {/* Owned systems */}
-      {finding.ownedSystems && finding.ownedSystems.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] uppercase tracking-wide text-muted-foreground/70">
-            Owns
-          </span>
-          {finding.ownedSystems.map((s) => (
-            <span
-              key={s}
-              className="inline-flex items-center gap-1 rounded-md border border-card-border bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground"
-            >
-              {s}
-            </span>
-          ))}
+          <footer className="flex items-center justify-end gap-2">
+            <div className="flex items-center gap-2">
+              {/* Verdict cluster — Reject · Comment · Approve. */}
+              {isConfirmed || isRejected ? (
+                <>
+                  {commentButton}
+                  <button
+                    type="button"
+                    onClick={() => onStatusChange("pending")}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-card-border bg-card/40 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    Undo
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onStatusChange("rejected")}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-card-border bg-card/40 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <X className="size-3.5" />
+                    Reject
+                  </button>
+                  {commentButton}
+                  <button
+                    type="button"
+                    onClick={() => onStatusChange("confirmed")}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                  >
+                    <Check className="size-3.5" />
+                    Approve
+                  </button>
+                </>
+              )}
+              {expanded ? (
+                <button
+                  type="button"
+                  onClick={onToggle}
+                  aria-label="Close"
+                  title="Close"
+                  className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          </footer>
+
+      {expanded ? (
+        <div className="-mx-4">
+          <FindingExpandedDetail
+            finding={finding}
+            stakeholders={stakeholders}
+            dimensionId={dimensionId}
+            dimensionLabel={dimensionLabel}
+            autoOpenComments={autoOpenComments}
+          />
         </div>
       ) : null}
-
-      {/* Feedback (collapsed by default to keep the card compact) */}
-      {!isConfirmed && !isRejected ? (
-        showFeedback ? (
-          <div className="flex flex-col gap-2">
-            <label
-              htmlFor={`feedback-${finding.id}`}
-              className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
-            >
-              <MessageSquare className="size-3" />
-              Your feedback
-            </label>
-            <textarea
-              id={`feedback-${finding.id}`}
-              value={feedback}
-              onChange={(e) => onFeedbackChange(e.target.value)}
-              rows={2}
-              placeholder="Correct role, skills, or add missing stakeholders…"
-              className="w-full resize-none rounded-md border border-input bg-card/40 px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            />
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setShowFeedback(true)}
-            className="inline-flex w-fit items-center gap-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <MessageSquare className="size-3" />
-            Add feedback
-          </button>
-        )
-      ) : null}
-
-      <footer className="flex flex-wrap items-center justify-end gap-2">
-        {isConfirmed || isRejected ? (
-          <button
-            type="button"
-            onClick={() => onStatusChange("pending")}
-            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-card-border bg-card/40 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            Undo
-          </button>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => onStatusChange("rejected")}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-card-border bg-card/40 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-            >
-              <ShieldOff className="size-3.5" />
-              Remove
-            </button>
-            <button
-              type="button"
-              onClick={() => onStatusChange("confirmed")}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-            >
-              <Check className="size-3.5" />
-              Confirm
-            </button>
-          </>
-        )}
-      </footer>
     </article>
-  );
-}
-
-function StatusBadge({
-  label,
-  className,
-  icon,
-}: {
-  label: string;
-  className: string;
-  icon?: React.ReactNode;
-}) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium",
-        className
-      )}
-    >
-      {icon}
-      {label}
-    </span>
   );
 }

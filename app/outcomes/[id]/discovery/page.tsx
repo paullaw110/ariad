@@ -1,9 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 
-import { ApprovalCard } from "@/components/approval-card";
+import { LiveApprovalCard } from "@/components/live-approval-card";
 import { DiscoveryOverview } from "@/components/discovery-overview";
 import { getOutcome } from "@/lib/outcomes";
-import { getSectionStatus } from "@/lib/outcome-status";
 
 export default async function DiscoveryPage({
   params,
@@ -29,15 +28,9 @@ export default async function DiscoveryPage({
   const outcome = getOutcome(id);
   if (!outcome) notFound();
 
-  const status = getSectionStatus(id, "discovery");
-
   return (
     <div className="flex flex-col gap-6">
-      <ApprovalCard
-        status={status}
-        sectionLabel="Discovery"
-        nextSectionLabel="Orchestrate"
-      />
+      <LiveApprovalCard outcomeId={id} phaseId="discovery" />
       <DiscoveryOverview outcomeId={id} />
     </div>
   );

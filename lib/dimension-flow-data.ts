@@ -1,5 +1,9 @@
 import type { CRFinding } from "./cr-findings";
-import type { DiscoveryFinding } from "./discovery";
+import type {
+  DiscoveryFinding,
+  StakeholderSkillLevel,
+  StakeholderStance,
+} from "./discovery";
 import type { DimensionId } from "./section-state";
 
 /**
@@ -23,36 +27,81 @@ interface ScanFindingTemplate {
   location?: string;
   description: string;
   severity?: DiscoveryFinding["severity"];
+  /** Optional stakeholder profile — when present the resulting finding
+   *  renders as a stakeholder card on the People dim. */
+  stakeholder?: {
+    role: string;
+    department: string;
+    skill: StakeholderSkillLevel;
+    stance: StakeholderStance;
+    ownedSystems: string[];
+  };
 }
 
 /** keyed by `${dimensionId}::${vendor}` */
 const SCAN_TEMPLATES: Record<string, ScanFindingTemplate[]> = {
+  // People — discovered from group memberships + role assignments in
+  // Entra ID, and from code ownership in GitHub (proxy for Custom .NET APIs).
+  // Each template carries a stakeholder profile so the resulting findings
+  // render as stakeholder cards.
   "people::Entra ID": [
     {
-      slug: "eng-group",
-      title: "Engineering group",
-      category: "Identity group",
-      version: "47 members",
+      slug: "sarah-chen",
+      title: "Sarah Chen",
+      category: "VP Data Engineering",
       description:
-        "Largest active group with write access to production resources. Includes both source-system engineers and target-platform engineers.",
-      severity: "attention",
+        "Primary sponsor for modernization. Has Azure fundamentals certification. Key decision maker for technical direction.",
+      stakeholder: {
+        role: "VP Data Engineering",
+        department: "Engineering",
+        skill: "Intermediate",
+        stance: "Champion",
+        ownedSystems: ["SAP ERP", "Custom .NET APIs"],
+      },
     },
     {
-      slug: "dba-role",
-      title: "Database administrator role",
-      category: "RBAC role",
-      version: "12 assignees",
+      slug: "anika-patel",
+      title: "Anika Patel",
+      category: "Senior Data Engineer",
       description:
-        "Privileged role with cross-environment access. 4 assignees are on the legacy Oracle side; ownership for the new platform is not yet defined.",
-      severity: "attention",
+        "Owns the HR + Procurement schemas. Skeptical of timeline; flagged schema drift unresolved.",
+      stakeholder: {
+        role: "Senior Data Engineer",
+        department: "Data",
+        skill: "Basic",
+        stance: "Resistant",
+        ownedSystems: ["SAP ERP", "HR + Procurement schemas"],
+      },
+    },
+  ],
+  "people::GitHub": [
+    {
+      slug: "david-park",
+      title: "David Park",
+      category: "Cloud Architecture Lead",
+      description:
+        "Top contributor to the cloud infra repos. Already approved the equivalent migration coordinator pattern.",
+      stakeholder: {
+        role: "Cloud Architecture Lead",
+        department: "Engineering",
+        skill: "Advanced",
+        stance: "Champion",
+        ownedSystems: ["Custom .NET APIs", "AWS", "Azure"],
+      },
     },
     {
-      slug: "pii-policy",
-      title: "PII access policy",
-      category: "Access policy",
-      location: "Scoped to HR + Customer Support groups",
+      slug: "james-rodriguez",
+      title: "James Rodriguez",
+      category: "DBA Lead",
       description:
-        "Conditional access policy gating PII data. Needs review for the new platform — current scope assumes legacy schema layout.",
+        "Owns the legacy database fleet and migration scripts. Needs upskilling on cloud-native data services before cutover.",
+      stakeholder: {
+        role: "DBA Lead",
+        department: "IT Operations",
+        skill: "Basic",
+        stance: "Cautious",
+        ownedSystems: ["Custom .NET APIs", "Oracle Database", "SQL Server"],
+      },
     },
   ],
   "governance::Entra ID": [
@@ -176,20 +225,33 @@ export function scanFindingsFor(
   vendor: string
 ): DiscoveryFinding[] {
   const templates = SCAN_TEMPLATES[`${dimensionId}::${vendor}`] ?? [];
-  return templates.map((t) => ({
-    id: `scan-${dimensionId}-${vendor.toLowerCase().replace(/\W+/g, "-")}-${t.slug}`,
-    title: t.title,
-    status: "open",
-    aiSurfaced: true,
-    origin: "connector",
-    description: t.description,
-    contributorIds: [],
-    updatedRelative: "just now",
-    category: t.category,
-    version: t.version,
-    location: t.location,
-    severity: t.severity,
-  }));
+  return templates.map((t) => {
+    const base: DiscoveryFinding = {
+      id: `scan-${dimensionId}-${vendor.toLowerCase().replace(/\W+/g, "-")}-${t.slug}`,
+      title: t.title,
+      status: "open",
+      aiSurfaced: true,
+      origin: "connector",
+      description: t.description,
+      contributorIds: [],
+      updatedRelative: "just now",
+      category: t.category,
+      version: t.version,
+      location: t.location,
+      severity: t.severity,
+    };
+    if (t.stakeholder) {
+      return {
+        ...base,
+        stakeholderRole: t.stakeholder.role,
+        stakeholderDepartment: t.stakeholder.department,
+        stakeholderSkill: t.stakeholder.skill,
+        stakeholderStance: t.stakeholder.stance,
+        ownedSystems: t.stakeholder.ownedSystems,
+      };
+    }
+    return base;
+  });
 }
 
 export function interviewQuestionsFor(
@@ -198,11 +260,13 @@ export function interviewQuestionsFor(
   return INTERVIEW_QUESTION_LIBRARY[dim] ?? [];
 }
 
-/** Convert a confirmed CR row into a dim finding. */
+/** Convert a confirmed CR row into a dim finding. CR rows that carry a
+ *  stakeholder profile produce stakeholder-shaped findings; the rest become
+ *  plain text findings (system-card layout). */
 export function crFindingToDiscoveryFinding(
   cr: CRFinding
 ): DiscoveryFinding {
-  return {
+  const base: DiscoveryFinding = {
     id: `cr-${cr.id}`,
     title: cr.title,
     status: "confirmed",
@@ -213,6 +277,19 @@ export function crFindingToDiscoveryFinding(
     updatedRelative: "just now",
     category: prettySource(cr.source),
   };
+  if (cr.stakeholder) {
+    return {
+      ...base,
+      // Override category — stakeholder cards have their own subtitle slot.
+      category: cr.stakeholder.role,
+      stakeholderRole: cr.stakeholder.role,
+      stakeholderDepartment: cr.stakeholder.department,
+      stakeholderSkill: cr.stakeholder.skill,
+      stakeholderStance: cr.stakeholder.stance,
+      ownedSystems: cr.stakeholder.ownedSystems,
+    };
+  }
+  return base;
 }
 
 function prettySource(source: CRFinding["source"]): string {

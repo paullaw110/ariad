@@ -1,16 +1,19 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { FeedbackThreadToast } from "@/components/feedback-thread-toast";
 import { InspectorPanel } from "@/components/inspector-panel";
 import { OutcomeContextBar } from "@/components/outcome-context-bar";
-import { PhaseStrip } from "@/components/phase-strip";
 import { WorkspaceRail } from "@/components/workspace-rail";
 import { AriadChatProvider } from "@/lib/ariad-chat-store";
 import type { OutcomeCollaboration } from "@/lib/collaboration";
 import { FeedbackThreadsProvider } from "@/lib/feedback-threads-store";
+import {
+  useCloseInspectorListener,
+  useOpenInspectorListener,
+} from "@/lib/finding-focus";
 import type { Outcome } from "@/lib/outcomes";
 import { activePhase } from "@/lib/phases";
 import { deriveActive } from "@/lib/section-state";
@@ -33,7 +36,11 @@ export function OutcomeWorkspaceShell({
     active.phase ?? undefined
   );
 
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // Default closed — the rail is now opened on demand via card chips or
+  // page-header actions ("Ask Ariad about [Dim]", "N open threads"). The
+  // user can still pin it open via the topbar toggle; localStorage remembers
+  // that preference per outcome session.
+  const [inspectorOpen, setInspectorOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -41,6 +48,18 @@ export function OutcomeWorkspaceShell({
     if (stored !== null) setInspectorOpen(stored === "1");
     setHydrated(true);
   }, []);
+
+  // Page-level actions can request the rail to open / close via window event.
+  useOpenInspectorListener(
+    useCallback(() => {
+      setInspectorOpen(true);
+    }, [])
+  );
+  useCloseInspectorListener(
+    useCallback(() => {
+      setInspectorOpen(false);
+    }, [])
+  );
 
   useEffect(() => {
     if (!hydrated) return;
@@ -57,22 +76,18 @@ export function OutcomeWorkspaceShell({
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
         />
-        <PhaseStrip
-          active={projectPhase}
-          phasesApproved={outcome.phasesApproved}
-        />
         <div className="flex min-h-0 flex-1">
           <WorkspaceRail outcomeId={outcome.id} activeItemId={active.itemId} />
           <div className="flex min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6">
             {children}
           </div>
-          {inspectorOpen ? (
-            <InspectorPanel
-              outcomeId={outcome.id}
-              collaboration={collaboration}
-              activeSection={active.itemId}
-            />
-          ) : null}
+          <InspectorPanel
+            outcomeId={outcome.id}
+            collaboration={collaboration}
+            activeSection={active.itemId}
+            open={inspectorOpen}
+            onClose={() => setInspectorOpen(false)}
+          />
         </div>
         <FeedbackThreadToast />
       </div>

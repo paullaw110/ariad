@@ -6,10 +6,10 @@ import {
   Check,
   Clock,
   DollarSign,
-  FileText,
   Mail,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getCollaboration } from "@/lib/collaboration";
 import {
@@ -40,20 +40,11 @@ export default async function SummaryPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <header className="flex items-start gap-3">
-        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-card-border bg-card">
-          <FileText className="size-5 text-muted-foreground" />
-        </div>
-        <div className="flex flex-1 flex-col gap-2">
-          <h1 className="text-2xl font-bold tracking-tight">Summary</h1>
-          <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            {outcome.description}
-          </p>
-          <p className="text-[10px] uppercase tracking-wide text-muted-foreground/60">
-            Source: Customer Relations · Updated {outcome.updatedRelative}
-          </p>
-        </div>
-      </header>
+      <PageHeader
+        title="Summary"
+        description={outcome.description}
+        meta={`Source: Customer Relations · Updated ${outcome.updatedRelative}`}
+      />
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Tile label="Outcome Owner" value={outcome.ownerName} sub={outcome.ownerTitle}>
